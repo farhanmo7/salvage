@@ -82,6 +82,7 @@ wss.on('connection', ws => {
     switch (m.t) {
       case 'hello': me.name = String(m.name || 'Player').replace(/[^\w .-]/g, '').slice(0, 16) || 'Player'; lobbyInfo(room); break;
       case 'start': if (me.id === room.host) start(room); break;
+      case 'chat': { const now = Date.now(); if (now - (me.chatT || 0) < 700) break; me.chatT = now; const text = String(m.text || '').slice(0, 120).trim(); if (text) all(room, { t: 'chat', from: me.name, text, to: 'all' }); break; } // rate-limited; online is solo for now, so team chat stays local
       case 'state': // shortcut: movement is trusted from the client; validate speed server-side before public matches
         if (room.phase !== 'raid' || !me.alive) break;
         me.x = num(m.x); me.y = num(m.y); me.z = num(m.z); me.yaw = num(m.yaw); me.pitch = num(m.pitch); me.st = num(m.st) | 0;

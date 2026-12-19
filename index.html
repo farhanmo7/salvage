@@ -146,6 +146,23 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
 .ready{width:min(380px,100%);min-height:60px;font-size:24px}
 .lobby .keys{text-align:center;max-width:720px}
 @media (max-width:760px){.lobby{grid-template:auto auto 1fr auto/1fr;padding:12px}.lobby-right{grid-column:1}.lobby-left{grid-row:2}.lobby-right{grid-row:3;align-self:end}}
+.tabs{display:flex;gap:4px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px}
+.tabs button{min-height:38px;padding:0 20px;border-radius:6px;background:none;border:0;font:600 14px 'Chakra Petch',sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.tabs button.on{background:var(--accent);color:#22180f}.tabs button:hover:not(.on){color:var(--ink)}
+.top-btns{align-items:center}.top-btns .chip{padding:4px 12px}
+.lobby-left{grid-column:1;grid-row:3;align-self:end}
+.lobby-bottom{grid-column:3;grid-row:3;align-self:end;align-items:flex-end}
+.lobby .keys{display:none}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}.stats div{background:rgba(0,0,0,.22);border:1px solid var(--line);border-radius:6px;padding:10px 12px}
+.stats i{display:block;font-style:normal;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}.stats b{font:700 22px 'Chakra Petch',sans-serif}
+#chat{position:fixed;left:16px;top:76px;width:min(340px,80vw);font-size:13px;z-index:30;pointer-events:none}
+#chat .log div{background:rgba(20,14,10,.55);padding:3px 8px;border-radius:4px;margin-bottom:2px;width:fit-content;max-width:100%;animation:fadeOut 9s forwards}
+#chat.open .log div{animation:none;opacity:1}
+#chat .log b{margin-right:6px}#chat .log .team{color:#9cc5a1}#chat .log .all{color:#e8dcc4}
+#chat form{display:none;pointer-events:auto;gap:4px;margin-top:4px}#chat.open form{display:flex}
+#chat input{flex:1;min-height:34px;background:rgba(20,14,10,.85);border:1px solid var(--line);border-radius:4px;color:var(--ink);padding:0 8px;font:inherit}
+#chat select{background:rgba(20,14,10,.85);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+@keyframes fadeOut{0%,80%{opacity:1}100%{opacity:0}}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}
@@ -156,6 +173,7 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
 
 <button class="fs hud-fs hide" id="fsHud" type="button" aria-label="Full screen">⛶</button>
 <div id="scope" class="hide"></div>
+<div id="chat" class="hide"><div class="log" id="chatLog" aria-live="polite"></div><form id="chatForm"><select id="chatTo" aria-label="Send to"><option value="team">Team</option><option value="all">All</option></select><input id="chatIn" maxlength="120" autocomplete="off" placeholder="Enter to send, Esc to close" aria-label="Chat message"></form></div>
 <div id="hud" class="hide">
   <div id="cross"><i></i><i></i><i></i><i></i></div>
   <div id="hitm"></div>
@@ -184,28 +202,20 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
 <div id="menu" class="screen lobby">
   <div class="lobby-top">
     <div class="brand">SALVAGE<span>HOUR</span></div>
-    <div class="chips">
-      <div class="chip"><i>Credits</i><b id="mStash">0</b></div>
-      <div class="chip"><i>Wins</i><b id="mWins">0</b></div>
-      <div class="chip"><i>Eliminations</i><b id="mBest">0</b></div>
-    </div>
-    <div class="top-btns"><button class="ghost" id="openSettings" type="button">Settings</button><button class="ghost" id="fsMenu" type="button">Full screen</button></div>
+    <nav class="tabs" id="tabs"><button type="button" data-tab="play" class="on">Play</button><button type="button" data-tab="locker">Locker</button><button type="button" data-tab="stats">Stats</button><button type="button" data-tab="friends">Friends</button></nav>
+    <div class="top-btns"><div class="chip"><i>Credits</i><b id="mStash">0</b></div><button class="ghost" id="openSettings" type="button">Settings</button><button class="ghost" id="fsMenu" type="button">Full screen</button></div>
   </div>
-  <div class="lobby-left">
+  <div class="lobby-left tab-play">
     <h2 class="sec">Mode</h2>
     <div class="seg" id="modeSeg"><button type="button" data-mode="solo">Solo</button><button type="button" data-mode="duo">Duos</button><button type="button" data-mode="trio">Trios</button><button type="button" data-mode="squad">Squads</button></div>
     <h2 class="sec">Match</h2>
     <div class="seg" id="netSeg"><button type="button" data-net="bots">With bots</button><button type="button" data-net="online">Online</button></div>
     <p class="hint" id="modeHint"></p>
   </div>
-  <div class="lobby-right">
-    <h2 class="sec">Locker</h2>
-    <div id="locker"></div>
-  </div>
-  <div class="lobby-bottom">
-    <button class="go ready" id="play">Ready</button>
-    <div class="keys" id="keys"></div>
-  </div>
+  <div class="lobby-right tab-locker hide"><h2 class="sec">Locker</h2><div id="locker"></div></div>
+  <div class="lobby-right tab-stats hide"><h2 class="sec">Career</h2><div class="stats" id="statsGrid"></div><span id="mWins" hidden></span><span id="mBest" hidden></span></div>
+  <div class="lobby-right tab-friends hide"><h2 class="sec">Friends</h2><p class="hint">Friend lists arrive with accounts. For now, send your friends the game link and pick Online together.</p><button class="ghost" id="copyLink" type="button">Copy invite link</button></div>
+  <div class="lobby-bottom"><div class="keys" id="keys"></div><button class="go ready" id="play">Ready</button></div>
 </div>
 
 <div id="settings" class="screen hide">

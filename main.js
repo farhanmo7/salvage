@@ -226,7 +226,7 @@ let qName = cfg.quality || (isTouch ? 'low' : 'high');
 const sky = new Sky();
 sky.scale.setScalar(1200);
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(80), THREE.MathUtils.degToRad(215));
-const su = sky.material.uniforms;
+const su = sky.material.uniforms; if (su.showSunDisc) su.showSunDisc.value = 0.12; // a dim disc: the raw one blinds and blows out bloom
 if (su.showSunDisc) su.showSunDisc.value = 0; // the HDR disc overflows bloom into black pixels
 if (su.cloudCoverage) { su.cloudCoverage.value = 0.45; su.cloudDensity.value = 0.5; }
 scene.add(sky);
@@ -1010,7 +1010,7 @@ const LensShader = {
   c=c*vec3(1.03,1.,.96)+vec3(-.008,.004,.014)*(1.-c);         // warm highs, cool lows
   float vig=smoothstep(.75,.15,r2*1.7);c*=mix(.62,1.,vig);
   c=mix(c,vec3(.55,0.,0.),damage*(1.-vig)*.85);
-  float g=fract(sin(dot(vUv*vec2(1227.9898,778.233)+time,vec2(12.9898,78.233)))*43758.5453);c+=(g-.5)*.03;
+  float g=fract(sin(dot(vUv*vec2(1227.9898,778.233),vec2(12.9898,78.233)))*43758.5453);c+=(g-.5)*.008; // static grain: animated grain read as flicker
   gl_FragColor=vec4(c,1.);}`,
 };
 let composer, lensPass;
@@ -1021,7 +1021,7 @@ function buildComposer(q) {
   composer.setPixelRatio(q.pr);
   composer.addPass(new RenderPass(scene, camera));
   if (q.ao) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1, scale: 1.2 }); ao.blendIntensity = 0.9; composer.addPass(ao); }
-  if (q.bloom) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.4, 0.45, 1.6));
+  if (q.bloom) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.22, 0.4, 2.4));
   composer.addPass(new OutputPass());
   if (q.aa) composer.addPass(new FXAAPass());
   composer.addPass(lensPass = new ShaderPass(LensShader));
@@ -1127,7 +1127,7 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   P.vel.set(0, 0, 0);
   raidT = RAID; carried = []; kills = 0; searchT = exT = dmg = 0;
   state = 'plane'; player.g.visible = false;
-  $('menu').classList.add('hide'); $('result').classList.add('hide'); $('hud').classList.remove('hide'); $('fsHud')?.classList.remove('hide');
+  $('menu').classList.add('hide'); $('result').classList.add('hide'); $('hud').classList.remove('hide'); $('chat').classList.remove('hide'); $('chatLog').replaceChildren(); $('fsHud')?.classList.remove('hide');
   if (isTouch) { $('touch').classList.remove('hide'); document.body.classList.add('touchdev'); }
   banner(isTouch ? 'Tap JUMP to drop' : 'Press Space to drop', 4);
   lockPointer();
@@ -1140,7 +1140,7 @@ function endRaid(how) {
   const won = how === 'victory';
   const place = won ? 1 : Math.max(1, new Set(enemies.filter(e => (e.kind === 'bot' || e.kind === 'remote') && !e.dead && e.team !== ME.team).map(e => e.team ?? e.id)).size + 1);
   const value = carried.reduce((s, l) => s + (l.v || 0), 0) + kills * 50 + Math.max(0, 31 - place) * 10 + (won ? 500 : 0);
-  save.stash += value; save.best = Math.max(save.best, value); save.games = (save.games || 0) + 1; save.kills = (save.kills || 0) + kills; if (won) save.wins = (save.wins || 0) + 1; store.set(save); cloudSave();
+  save.stash += value; save.best = Math.max(save.best, value); save.games = (save.games || 0) + 1; if (how !== 'quit') { save.placeSum = (save.placeSum || 0) + place; save.placed = (save.placed || 0) + 1; if (place <= 5) save.top5 = (save.top5 || 0) + 1; save.bestKills = Math.max(save.bestKills || 0, kills); } save.kills = (save.kills || 0) + kills; if (won) save.wins = (save.wins || 0) + 1; store.set(save); cloudSave();
   if (net.on) { net.on = false; net.was = true; const ws = net.ws; net.ws = null; ws?.close(); }
   $('rTitle').textContent = won ? '#1 · Last team standing' : `#${place} of ${Math.ceil(30 / teamSize())}`;
   $('rTitle').style.color = won ? 'var(--sage)' : 'var(--ink)';
@@ -1151,11 +1151,38 @@ function endRaid(how) {
     a.textContent = l.n; if (l.t !== undefined) a.style.color = TIERS[l.t].c; b.textContent = `${l.v} cr`; li.append(a, b); $('rLoot').append(li);
   }
   $('rVal').textContent = `+${value} cr`; $('rStash').textContent = `${save.stash} cr`;
-  $('hud').classList.add('hide'); $('touch').classList.add('hide'); $('result').classList.remove('hide'); $('fsHud')?.classList.add('hide');
+  $('hud').classList.add('hide'); $('chat').classList.add('hide'); closeChat(); $('touch').classList.add('hide'); $('result').classList.remove('hide'); $('fsHud')?.classList.add('hide');
   player.g.visible = false; carrier.visible = false; zoneMesh.visible = false; zone.centers = [];
   showMenuStats();
 }
-function showMenuStats() { $('mStash').textContent = `${save.stash} cr`; $('mBest').textContent = String(save.kills || 0); $('mWins').textContent = String(save.wins || 0); }
+function showMenuStats() {
+  $('mStash').textContent = `${save.stash} cr`; $('mBest').textContent = String(save.kills || 0); $('mWins').textContent = String(save.wins || 0);
+  const g = save.games || 0, rows = [['Matches', g], ['Wins', save.wins || 0], ['Top 5s', save.top5 || 0], ['Avg placement', save.placed ? `#${(save.placeSum / save.placed).toFixed(1)}` : '–'], ['Eliminations', save.kills || 0], ['Elims per match', g ? ((save.kills || 0) / g).toFixed(1) : '–'], ['Best match', `${save.bestKills || 0} elims`], ['Win rate', g ? `${Math.round((save.wins || 0) / g * 100)}%` : '–'], ['Credits', `${save.stash} cr`]];
+  $('statsGrid').replaceChildren(...rows.map(([k, v]) => { const d = document.createElement('div'), i = document.createElement('i'), b = document.createElement('b'); i.textContent = k; b.textContent = String(v); d.append(i, b); return d; }));
+}
+// lobby tabs
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  for (const x of document.querySelectorAll('#tabs button')) x.classList.toggle('on', x === b);
+  for (const t of ['play', 'locker', 'stats', 'friends']) for (const el of document.querySelectorAll(`.tab-${t}`)) el.classList.toggle('hide', t !== b.dataset.tab);
+}));
+$('copyLink').addEventListener('click', () => navigator.clipboard?.writeText(location.href.split('#')[0]).then(() => toast('Invite link copied'), () => toast(location.href)));
+// ---------- text chat: Enter opens it, team or whole lobby ----------
+const MATE_REPLIES = ['Copy.', 'On it.', 'Got your back.', 'Moving.', 'Roger that.', 'Need shields.', 'Push with me.', 'Careful, heard shots.'];
+function chatLine(from, text, to) {
+  const d = document.createElement('div'), b = document.createElement('b'), t = document.createElement('span');
+  b.className = to; b.textContent = `${to === 'team' ? '[Team] ' : ''}${from}:`; t.textContent = text; d.append(b, t);
+  $('chatLog').append(d); while ($('chatLog').children.length > 8) $('chatLog').firstChild.remove();
+}
+function openChat() { $('chat').classList.add('open'); for (const k of ['f', 'b', 'l', 'r']) input[k] = 0; input.fire = input.use = input.sprint = false; $('chatIn').focus(); }
+function closeChat() { $('chat').classList.remove('open'); $('chatIn').value = ''; $('chatIn').blur(); }
+$('chatIn').addEventListener('keydown', e => { if (e.code === 'Escape') { e.preventDefault(); closeChat(); } });
+$('chatForm').addEventListener('submit', e => {
+  e.preventDefault(); const text = $('chatIn').value.trim().slice(0, 120), to = $('chatTo').value; closeChat(); if (!text) return;
+  if (net.on && to === 'all') return net.send({ t: 'chat', text });
+  chatLine(($('pname').value || 'You').slice(0, 16), text, to);
+  const mate = to === 'team' && enemies.find(b => b.kind === 'bot' && b.team === ME.team && !b.dead);
+  if (mate) setTimeout(() => chatLine(mate.name, MATE_REPLIES[Math.floor(Math.random() * MATE_REPLIES.length)], 'team'), 900 + Math.random() * 1200);
+});
 
 // ---------- HUD helpers ----------
 function toast(t, color) { const d = document.createElement('div'); d.textContent = t; if (color) d.style.borderLeft = `4px solid ${color}`; $('toasts').append(d); setTimeout(() => d.remove(), 3300); }
@@ -1175,6 +1202,8 @@ document.addEventListener('pointerlockchange', () => {
 const ARROWS = { ArrowUp: 'forward', ArrowDown: 'back', ArrowLeft: 'left', ArrowRight: 'right' }, MOVE = { forward: 'f', back: 'b', left: 'l', right: 'r' };
 const act = code => { for (const k in cfg.keys) if (cfg.keys[k] === code) return k; return ARROWS[code]; };
 addEventListener('keydown', e => {
+  if (document.activeElement === $('chatIn')) return; // typing in chat
+  if (e.code === 'Enter' && active()) { e.preventDefault(); return openChat(); }
   const a = act(e.code);
   if (MOVE[a]) input[MOVE[a]] = 1;
   if (a === 'sprint') input.sprint = true;
@@ -1297,12 +1326,19 @@ function updateAir(dt) {
   pr.armL.rotation.set(0, 0, -arm); pr.armR.rotation.set(0, 0, arm); pr.gun.visible = false;
   pr.legL.rotation.x = gliding ? 0.1 : 0.3; pr.legR.rotation.x = gliding ? -0.1 : 0.4;
   glider.rotation.x = -pr.hips.rotation.x; animRig(pr, dt, 'air');
+  const body = pr.g.children[0], k = 1 - Math.exp(-3 * dt); // tilt the whole body: belly-down dive, banking into turns under the glider
+  if (body && pr.mixer) {
+    body.rotation.x = lerp(body.rotation.x, gliding ? 0.12 * mz + Math.sin(clock * 1.3) * 0.03 : 1.2 + 0.3 * mz, k);
+    body.rotation.z = lerp(body.rotation.z, -mx * (gliding ? 0.35 : 0.55), k);
+    body.position.set(0, 0.95 * (1 - Math.cos(body.rotation.x)), -0.95 * Math.sin(body.rotation.x));
+    glider.rotation.z = body.rotation.z * 0.8;
+  }
   if (wind) wind.gain.value = gliding ? 0.06 : 0.12 + 0.1 * Math.max(mz, 0);
   if (P.pos.y <= ground + 0.01) land(ground);
 }
 function land(ground) {
   state = 'play'; P.pos.y = ground; P.vy = 0; P.vel.multiplyScalar(0.3); P.ground = true;
-  player.g.visible = false; glider.visible = false; player.hips.rotation.set(0, 0, 0); player.armR.rotation.set(-1.25, 0, 0); player.armL.rotation.set(-1.35, 0, 0.45);
+  player.g.visible = false; glider.visible = false; player.hips.rotation.set(0, 0, 0); player.g.children[0]?.rotation.set(0, 0, 0); player.g.children[0]?.position.set(0, 0, 0); glider.rotation.z = 0; player.armR.rotation.set(-1.25, 0, 0); player.armL.rotation.set(-1.35, 0, 0.45);
   shake = 0.35; burst(P.pos.clone().setY(ground + 0.1), 40, [0.6, 0.5, 0.4], 5, 0.5);
   banner('Loot up. Last team standing wins.', 3);
   if (wind) { wind.gain.value = 0; hum.gain.value = 0; }
@@ -1836,18 +1872,24 @@ function updateHud() {
 
 // sun shadow and street-lamp lights follow the camera
 let lampT = 0;
+const lsR = new V3(), lsUp = new V3(), lsC = new V3();
 function updateLights(dt) {
   const c = camera.position, alt = clamp(c.y, 0, 220), size = Math.round(45 + alt * 0.5), step = size * 2 / sun.shadow.mapSize.x;
   const sc = sun.shadow.camera;
   if (sc.right !== size) { sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.updateProjectionMatrix(); }
-  const tx = Math.round(c.x / step) * step, tz = Math.round(c.z / step) * step;
-  sun.target.position.set(tx, 0, tz); sun.position.set(tx, 0, tz).addScaledVector(sunDir, 250);
+  // snap the shadow box to whole texels in light space so shadows don't shimmer as you move
+  lsR.crossVectors(lsUp.set(0, 1, 0), sunDir).normalize(); lsUp.crossVectors(sunDir, lsR);
+  const r = Math.round(c.dot(lsR) / step) * step, u = Math.round(c.dot(lsUp) / step) * step, f = c.dot(sunDir);
+  lsC.copy(lsR).multiplyScalar(r).addScaledVector(lsUp, u).addScaledVector(sunDir, f);
+  sun.target.position.copy(lsC); sun.position.copy(lsC).addScaledVector(sunDir, 250);
   scene.fog.density = lerp(tod.fog[1], tod.fog[1] * 0.35, alt / 220);
-  if ((lampT -= dt) <= 0) {
+  if ((lampT -= dt) <= 0) { // the few real lights go to the nearest lamps; a light keeps its lamp while it stays near, new ones fade in
     lampT = 0.5;
-    const near = [...lampSpots].sort((a, b) => a.distanceToSquared(c) - b.distanceToSquared(c));
-    lamps.forEach((L, i) => { if (near[i]) L.position.copy(near[i]); L.intensity = near[i] ? 90 : 0; });
+    const near = [...lampSpots].sort((a, b) => a.distanceToSquared(c) - b.distanceToSquared(c)).slice(0, lamps.length);
+    const free = near.filter(p => !lamps.some(L => L.spot === p));
+    for (const L of lamps) if (!near.includes(L.spot)) { L.spot = free.shift() || null; if (L.spot) L.position.copy(L.spot); L.intensity = 0; }
   }
+  for (const L of lamps) L.intensity = L.spot ? Math.min(90, L.intensity + dt * 120) : 0;
 }
 
 // ---------- main loop ----------
@@ -1974,8 +2016,9 @@ function botAir(e, dt) {
   if (!gl && e.pos.y - ground < 70) e.glider.visible = true;
   rig.hips.rotation.x = gl ? 0.1 : 1.3; rig.armL.rotation.z = gl ? -2.7 : -1.3; rig.armR.rotation.z = gl ? 2.7 : 1.3; e.glider.rotation.x = -rig.hips.rotation.x;
   e.g.position.copy(e.pos); e.g.rotation.y = Math.atan2(e.vel.x, e.vel.z); animRig(rig, dt, 'air');
+  const body = e.g.children[0]; if (body && rig.mixer) { body.rotation.x = lerp(body.rotation.x, gl ? 0.1 : 1.25, 1 - Math.exp(-3 * dt)); body.position.set(0, 0.95 * (1 - Math.cos(body.rotation.x)), -0.95 * Math.sin(body.rotation.x)); }
   if (e.pos.y <= ground + 0.01) {
-    e.pos.y = ground; e.mode = 'ground'; e.glider.visible = false; e.stuckPos.copy(e.pos);
+    e.pos.y = ground; e.mode = 'ground'; e.glider.visible = false; e.stuckPos.copy(e.pos); e.g.children[0]?.rotation.set(0, 0, 0); e.g.children[0]?.position.set(0, 0, 0);
     rig.hips.rotation.x = 0; rig.armL.rotation.z = e.armZ[0]; rig.armR.rotation.z = e.armZ[1];
   }
 }
@@ -2115,6 +2158,7 @@ function onNet(m) {
     case 'spill': spill(new V3(m.at.x, m.at.y, m.at.z), m.items.map(x => x.item), m.items.map(x => x.id)); break;
     case 'vitals': P.hp = m.hp; P.sh = m.sh; break;
     case 'left': if (r) { toast(`${r.name} ${m.why}`); r.dead = r.hide = true; r.g.visible = false; net.remotes.delete(m.id); } break;
+    case 'chat': chatLine(m.from, m.text, 'all'); break;
     case 'end': if (active()) endRaid(m.winner === net.id ? 'victory' : 'mia'); break;
   }
 }
