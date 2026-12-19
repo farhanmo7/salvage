@@ -10,6 +10,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
@@ -206,9 +207,10 @@ const metalFn = (col, rustAmt, ribs) => (u, v) => {
 
 // ---------- world-scale box geometry (texture tiles every `ts` metres) ----------
 function boxGeo(w, h, d, ts) {
-  const g = new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv;
+  const m = Math.min(w, h, d); // props and furniture get bevelled edges that catch the light; big walls stay flat
+  const g = Math.max(w, h, d) < 8 && m > 0.05 ? new RoundedBoxGeometry(w, h, d, 1, Math.min(0.045, m * 0.22)) : new THREE.BoxGeometry(w, h, d), uv = g.attributes.uv, per = uv.count / 6;
   const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]]; // px nx py ny pz nz
-  for (let f = 0; f < 6; f++) for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, uv.getX(i) * dims[f][0] / ts, uv.getY(i) * dims[f][1] / ts); }
+  for (let f = 0; f < 6; f++) for (let k = 0; k < per; k++) { const i = f * per + k; uv.setXY(i, uv.getX(i) * dims[f][0] / ts, uv.getY(i) * dims[f][1] / ts); }
   return g;
 }
 
@@ -324,16 +326,34 @@ function ladder(x, z, top, nx, nz) {
   for (let y = 0.4; y < top; y += 0.4) addBox(px, pz, nz ? 0.6 : 0.05, nx ? 0.6 : 0.05, 0.04, M.gunmetal, y, 1, false);
   ladders.push({ p: new V3(px + nx * 0.4, 0, pz + nz * 0.4), top, n: new V3(nx, 0, nz) });
 }
+// cars: extruded side profile with a sloped hood, windscreen and boot, bevelled all round
+const carGeos = (() => {
+  const body = new THREE.Shape(); // side view, x along the car (front = +x), y up
+  body.moveTo(-2.2, 0.32); body.lineTo(2.1, 0.32); body.quadraticCurveTo(2.25, 0.34, 2.24, 0.62); body.quadraticCurveTo(2.2, 0.86, 1.95, 0.9);
+  body.lineTo(0.9, 0.98); body.lineTo(0.25, 1.42); body.quadraticCurveTo(0, 1.48, -0.6, 1.47); body.lineTo(-1.35, 1.42); body.lineTo(-1.95, 1.0);
+  body.quadraticCurveTo(-2.22, 0.95, -2.22, 0.7); body.lineTo(-2.2, 0.32);
+  for (const wx of [1.38, -1.38]) { const h = new THREE.Path(); h.absarc(wx, 0.36, 0.43, 0, Math.PI, false); body.holes.push(h); } // wheel arches
+  const bodyG = new THREE.ExtrudeGeometry(body, { depth: 1.62, bevelEnabled: true, bevelThickness: 0.1, bevelSize: 0.07, bevelSegments: 3, curveSegments: 10 }).translate(0, 0, -0.81);
+  const win = new THREE.Shape(); // the glasshouse, slightly proud of the body
+  win.moveTo(0.82, 1.0); win.lineTo(0.22, 1.39); win.lineTo(-0.58, 1.43); win.lineTo(-1.3, 1.39); win.lineTo(-1.82, 1.02); win.lineTo(0.82, 1.0);
+  const glassG = new THREE.ExtrudeGeometry(win, { depth: 1.68, bevelEnabled: true, bevelThickness: 0.04, bevelSize: 0.03, bevelSegments: 2 }).translate(0, 0, -0.84);
+  const wheelG = new THREE.CylinderGeometry(0.36, 0.36, 0.24, 20).rotateX(Math.PI / 2);
+  const rimG = new THREE.CylinderGeometry(0.22, 0.22, 0.26, 12).rotateX(Math.PI / 2);
+  const lightG = new THREE.BoxGeometry(0.06, 0.12, 0.38);
+  for (const g of [bodyG, glassG]) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.3, uv.getY(i) * 0.3); }
+  return { bodyG, glassG, wheelG, rimG, lightG };
+})();
 function car(x, z, alongX, colorIdx) {
-  const [L, W] = alongX ? [4.4, 1.9] : [1.9, 4.4];
-  addGeo(boxGeo(L, 0.75, W, 2).translate(x, 0.55, z), M.carPaint[colorIdx]);
-  const cx = alongX ? x - 0.3 : x, cz = alongX ? z : z - 0.3;
-  addGeo(boxGeo(alongX ? 2.3 : 1.7, 0.62, alongX ? 1.7 : 2.3, 2).translate(cx, 1.22, cz), M.glass);
-  for (const a of [-1.4, 1.4]) for (const b of [-0.85, 0.85]) {
-    const wg = new THREE.CylinderGeometry(0.36, 0.36, 0.26, 14);
-    if (alongX) wg.rotateX(Math.PI / 2); else wg.rotateZ(Math.PI / 2);
-    addGeo(wg.translate(x + (alongX ? a : b), 0.36, z + (alongX ? b : a)), M.rubber);
+  const [L, W] = alongX ? [4.4, 1.9] : [1.9, 4.4], m = new THREE.Matrix4().makeRotationY(alongX ? 0 : -Math.PI / 2).setPosition(x, 0, z), flip = hash2(x, z, 3) > 0.5;
+  if (flip) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
+  addGeo(carGeos.bodyG.clone().applyMatrix4(m), M.carPaint[colorIdx]);
+  addGeo(carGeos.glassG.clone().applyMatrix4(m), M.glass);
+  for (const a of [-1.38, 1.38]) for (const b of [-0.8, 0.8]) {
+    const t = new THREE.Matrix4().makeTranslation(a, 0.36, b).premultiply(m);
+    addGeo(carGeos.wheelG.clone().applyMatrix4(t), M.rubber); addGeo(carGeos.rimG.clone().applyMatrix4(t), M.pole);
   }
+  M.headL ||= new THREE.MeshStandardMaterial({ color: 0xdddddd, emissive: 0xfff2d8, emissiveIntensity: 1.2, roughness: 0.1 }); M.tailL ||= new THREE.MeshStandardMaterial({ color: 0x400806, emissive: 0xff2010, emissiveIntensity: 0.6, roughness: 0.2 });
+  for (const b of [-0.6, 0.6]) { addGeo(carGeos.lightG.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(2.3, 0.72, b).premultiply(m)), M.headL, false); addGeo(carGeos.lightG.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(-2.3, 0.74, b).premultiply(m)), M.tailL, false); }
   boxes.push(new THREE.Box3(new V3(x - L / 2, 0, z - W / 2), new V3(x + L / 2, 1.5, z + W / 2)));
 }
 function tree(x, z, rand) {
@@ -1980,10 +2000,12 @@ function botThink(e) {
   if (zone.centers.length && Math.hypot(e.pos.x - zone.to.x, e.pos.z - zone.to.z) > zone.toR * 0.85 + 2 && zone.t > ZONE[zone.stage][0] * 0.5) { // get into the next circle
     e.goalLoot = null; e.goal = bC.subVectors(zone.to, e.pos).setY(0).setLength(Math.min(30, zone.toR * 0.5 + 25)).add(e.pos).clone(); return;
   }
-  if (e.team === ME.team && state === 'play' && e.pos.distanceTo(P.pos) > 22) { e.goalLoot = null; e.goal = P.pos.clone().add(new V3(3, 0, 3)); return; } // stay with you
+  // squadmates play their own game (loot, fight) but on a leash: same area as you, regroup when far
+  const mate = e.team === ME.team && state === 'play' && !P.out, near = p => !mate || p.distanceTo(P.pos) < 50;
+  if (mate && e.pos.distanceTo(P.pos) > 55) { e.goalLoot = null; e.goal = P.pos.clone(); botRoute(e); return; }
   if (e.wpn && (e.looted >= 3 || e.calm > 25)) { // geared up: go hunting for the nearest fight
     let t = null, td = 260;
-    for (const o of [ME, ...enemies]) { if (o === e || o.dead || o.hide || o.team === e.team || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue; const d = o.pos.distanceTo(e.pos); if (d < td) { t = o; td = d; } }
+    for (const o of [ME, ...enemies]) { if (o === e || o.dead || o.hide || o.team === e.team || !near(o.pos) || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue; const d = o.pos.distanceTo(e.pos); if (d < td) { t = o; td = d; } }
     if (t) { e.goalLoot = null; e.goal = t.pos.clone(); return; }
   }
   const gl = e.goalLoot;
@@ -1991,11 +2013,11 @@ function botThink(e) {
   if (!e.goalLoot || e.goalLoot.done) {
     let pick = null, pd = 90;
     for (const l of loots) {
-      if (l.done || l.pending || e.skip.has(l) || l.p.y - e.pos.y > 1.5) continue;
+      if (l.done || l.pending || e.skip.has(l) || l.p.y - e.pos.y > 1.5 || !near(l.p)) continue;
       const d = l.p.distanceTo(e.pos);
       if (d < pd && (l.crate || (l.item.kind === 'weapon' ? dps(l.item) > dps(e.wpn) * 1.1 : l.item.kind === 'heal' ? e.heals.length < 6 : l.item.kind === 'value'))) { pick = l; pd = d; }
     }
-    e.goalLoot = pick; e.goal = pick ? pick.p : (e.goal && e.pos.distanceTo(e.goal) > 3 ? e.goal : navNodes[Math.floor(Math.random() * navNodes.length)]);
+    e.goalLoot = pick; e.goal = pick ? pick.p : (e.goal && e.pos.distanceTo(e.goal) > 3 && near(e.goal) ? e.goal : mate ? (e.pos.distanceTo(P.pos) < 12 ? null : P.pos.clone()) : navNodes[Math.floor(Math.random() * navNodes.length)]);
   }
   botRoute(e);
 }
@@ -2384,4 +2406,4 @@ showMenuStats();
 applyCfg();
 renderer.setAnimationLoop(frame);
 build(Q[qName]);
-window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate, hurt, get replay() { return replay; } };
+window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate, hurt, get replay() { return replay; }, get info() { return renderer.info.render; } };
