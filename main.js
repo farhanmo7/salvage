@@ -1,5 +1,5 @@
-// Salvage Hour: a short-session extraction shooter prototype.
-// Three.js r187 (WebGL2). Every texture is generated in code, so the page needs no image files.
+// Salvage Hour: a browser battle royale. Three.js r187 (WebGL2).
+// Textures are generated in code unless scanned ones are in ./assets; characters are Quaternius' CC0 Universal Animation Library mannequin.
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -10,6 +10,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { FXAAPass } from 'three/addons/postprocessing/FXAAPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 const $ = id => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -371,6 +373,7 @@ function buildTown(rand) {
     else addBox(cx, cz, BH * 2, BH * 2, 0.15, M.pavement, 0, 4, true);
     const loot = (dx, dz, tier = 0, crate = false, y = 0.15) => spawnPts.loot.push({ p: new V3(cx + dx, y, cz + dz), tier, crate });
     const facade = () => M.facades[Math.floor(rand() * 3)];
+    if (type !== 'houses' && type !== 'park') props(cx, cz, rand, 12);
     if (type === 'downtown' || type === 'tower') {
       for (const [qx, qz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         const w = 15 + Math.floor(rand() * 2) * 3, d = 15 + Math.floor(rand() * 2) * 3;
@@ -399,10 +402,10 @@ function buildTown(rand) {
       for (const [bx, bz] of [[-7, 0], [7, 0], [0, -7], [0, 7]]) addBox(cx + bx, cz + bz, bx ? 0.6 : 2.2, bx ? 2.2 : 0.6, 0.5, M.crateMat, 0.15, 1);
       loot(6, 6, 0.1); loot(-6, -8, 0); loot(10, -10, 0.2, true); loot(-12, 9, 0);
     } else if (type === 'houses') {
+      props(cx, cz, rand, 6);
       for (const [qx, qz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
         const hx = cx + qx * 10, hz = cz + qz * 10;
-        if ((qx + qz) % 2 === 0) { shell(hx, hz, 12, 9, 6, M.facades[1], [[[2, 4]], [[8, 10]], [], []]); loot(qx * 10, qz * 10, 0.1, true); addBox(hx + 3, hz + 2, 2.4, 1, 0.9, M.crateMat, 0.15, 1); }
-        else tower(hx, hz, 12, 9, 6, M.facades[0], rand);
+        house(hx, hz, 12, 10, 1 + (qx + qz + 2) % 2 + (rand() < 0.3 ? 1 : 0), wallMats[Math.floor(rand() * wallMats.length)], rand, qz < 0 ? 0 : 2, 0.1);
       }
       car(cx, cz - 2, true, 1); loot(0, 2.5, 0);
     } else if (type === 'gas') {
@@ -483,9 +486,13 @@ function buildYard(ox, oz) {
 const LOCATIONS = [
   { n: 'Ashford', x: 0, z: 0, built: true },
   { n: 'The Yard', x: 300, z: -260, built: true },
-  { n: 'Radio Hill', x: -300, z: -290 },
-  { n: 'Saltflats', x: -310, z: 280 },
-  { n: 'Dry Dock', x: 300, z: 290 },
+  { n: 'Radio Hill', x: -300, z: -290, built: true },
+  { n: 'Saltflats', x: -310, z: 280, built: true },
+  { n: 'Dry Dock', x: 300, z: 290, built: true },
+  { n: 'Pine Farm', x: -330, z: 0, built: true, small: true },
+  { n: 'Fuel Stop', x: 330, z: 10, built: true, small: true },
+  { n: 'Millbrook', x: 0, z: -330, built: true, small: true },
+  { n: 'Camp Willow', x: 10, z: 330, built: true, small: true },
 ];
 function buildOutposts(rand) {
   const [, , radio, salt, dock] = LOCATIONS;
@@ -497,8 +504,88 @@ function buildOutposts(rand) {
   addBox(dock.x, dock.z, 60, 14, 10, M.containers[1], 0, 2.6);   // beached hull
   addBox(dock.x - 18, dock.z, 12, 10, 7, M.containers[0], 10, 2.6); // bridge
   ladder(dock.x + 10, dock.z + 7, 10, 0, 1);
+  village(radio.x + 20, radio.z + 40, rand, 7, 80, 2, 0.15);
+  village(salt.x + 10, salt.z - 30, rand, 6, 70, 1, 0.1);
+  village(dock.x - 10, dock.z - 45, rand, 6, 70, 2, 0.15);
+  for (const k of [-1, 1]) shell(dock.x + k * 22, dock.z + 26, 18, 12, 7, M.containers[2], [[[6, 12]], [], [], []], 0); // warehouses
+  for (const l of LOCATIONS.filter(l => l.small)) { village(l.x, l.z, rand, 4, 50, 2, 0.1); for (let k = 0; k < 6; k++) tree(l.x + (rand() - 0.5) * 70, l.z + (rand() - 0.5) * 70, rand); }
   for (const l of [radio, salt, dock]) for (let k = 0; k < 3; k++) spawnPts.loot.push({ p: new V3(l.x + (rand() - 0.5) * 30, 0, l.z + 18 + rand() * 10), tier: 0.2, crate: k === 0 });
   spawnPts.loot.push({ p: new V3(dock.x + 5, 10, dock.z), tier: 0.5, crate: true });
+}
+
+// ---------- spatial grid: collision only looks at boxes near you ----------
+const GRID = 16, grid = new Map(), EMPTY = []; let gridN = -1;
+function rebuildGrid() {
+  grid.clear();
+  for (const b of boxes) for (let i = Math.floor((b.min.x - 1) / GRID); i <= Math.floor((b.max.x + 1) / GRID); i++) for (let j = Math.floor((b.min.z - 1) / GRID); j <= Math.floor((b.max.z + 1) / GRID); j++) { const k = i * 4096 + j; let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(b); }
+  gridN = boxes.length;
+}
+function boxesNear(x, z) { if (gridN !== boxes.length) rebuildGrid(); return grid.get(Math.floor(x / GRID) * 4096 + Math.floor(z / GRID)) || EMPTY; }
+
+// ---------- enterable houses: real doors, open windows, floors and stairs ----------
+const FH = 3.2; // floor height
+function house(cx, cz, w, d, floors, mat, rand, rot = 0, lootTier = 0.05) {
+  // rot 0: door on -z. Built in local coords then rotated in 90 degree steps
+  const R = (x, z) => rot === 0 ? [x, z] : rot === 1 ? [-z, x] : rot === 2 ? [-x, -z] : [z, -x];
+  const B = (x, z, bw, bd, h, m, y0, ts = 4, col = true) => { const [X, Z] = R(x, z), sw = rot % 2 ? [bd, bw] : [bw, bd]; addBox(cx + X, cz + Z, sw[0], sw[1], h, m, y0, ts, col); };
+  const t = 0.3;
+  const wall = (x0, z0, len, horiz, y, opens) => { // opens: [start, end, bottom, top] relative to the wall and floor
+    let cur = 0;
+    const seg = (a, b, y1, y2) => { if (b - a < 0.05 || y2 - y1 < 0.05) return; const m = (a + b) / 2; horiz ? B(x0 + m, z0, b - a, t, y2 - y1, mat, y + y1) : B(x0, z0 + m, t, b - a, y2 - y1, mat, y + y1); };
+    for (const [a, b, lo, hi] of [...opens, [len, len, 0, 0]]) { seg(cur, a, 0, FH); if (b > a) { seg(a, b, 0, lo); seg(a, b, hi, FH); } cur = Math.max(cur, b); }
+  };
+  const wins = len => { const o = []; for (let s = 1.2; s + 1.2 < len - 0.6; s += 3.2) o.push([s, s + 1.2, 1, 2.1]); return o; };
+  for (let f = 0; f < floors; f++) {
+    const y = 0.15 + f * FH;
+    const front = wins(w).filter(o => f > 0 || Math.abs((o[0] + o[1]) / 2 - w / 2) > 1.6);
+    if (f === 0) front.push([w / 2 - 0.7, w / 2 + 0.7, 0, 2.3]), front.sort((a, b) => a[0] - b[0]);
+    wall(-w / 2, -d / 2, w, true, y, front);
+    wall(-w / 2, d / 2, w, true, y, f === 0 ? [[1, 2.2, 0, 2.3], ...wins(w).filter(o => o[0] > 2.6)] : wins(w));
+    wall(-w / 2, -d / 2 + t / 2, d - t, false, y, wins(d - t));
+    wall(w / 2, -d / 2 + t / 2, d - t, false, y, f === 0 ? [] : wins(d - t).filter(o => o[1] < d - 4.2)); // stairs run along this wall
+    if (f > 0) { // floor slab with a stair hole by the +x wall
+      const hx = w / 2 - 1.6, hz0 = d / 2 - 4.1;
+      B(-t / 2 + (hx - w / 2) / 2, 0, hx + w / 2 - t, d - t, 0.2, M.pavement, y - 0.2, 3);
+      B((hx + w / 2 - t) / 2, (-d / 2 + hz0) / 2, w / 2 - t - hx, hz0 + d / 2 - t, 0.2, M.pavement, y - 0.2, 3);
+    }
+    if (f < floors - 1) for (let k = 0; k < 11; k++) B(w / 2 - 0.9, d / 2 - 4.1 + k * 0.34 + 0.17, 1.1, 0.34, (k + 1) * 0.29, M.concrete, y, 2); // stairs up
+    // a little furniture and loot on each floor
+    B(-w / 2 + 1.2, (rand() - 0.5) * (d - 4), 1.6, 0.7, 0.8, M.crateMat, y, 1);
+    const [lx, lz] = R(-w / 4 + (rand() - 0.5) * 2, (rand() - 0.5) * (d / 3));
+    spawnPts.loot.push({ p: new V3(cx + lx, y + 0.05, cz + lz), tier: lootTier + f * 0.1, crate: rand() < 0.35 });
+  }
+  const top = 0.15 + floors * FH;
+  B(0, 0, w + 0.4, d + 0.4, 0.3, M.roof, top - 0.05, 4);
+  for (const s of [-1, 1]) { B(0, s * (d / 2 + 0.1), w + 0.4, 0.2, 0.6, mat, top + 0.25); B(s * (w / 2 + 0.1), 0, 0.2, d, 0.6, mat, top + 0.25); }
+}
+let wallMats = [];
+function makeWallMats() { wallMats = [0xd9cbb2, 0xb8a58c, 0x9fb2a6, 0xc7a38c, 0xa9a9b8].map(c => { const m = M.concrete.clone(); m.color.set(c); return m; }); }
+
+// ---------- street clutter so no corner is empty ----------
+function props(cx, cz, rand, n = 10) {
+  for (let i = 0; i < n; i++) {
+    const side = Math.floor(rand() * 4), along = (rand() - 0.5) * (BH * 2 - 6), off = BH - 1.2;
+    const x = cx + (side < 2 ? along : (side === 2 ? -off : off)), z = cz + (side < 2 ? (side === 0 ? -off : off) : along), r = rand();
+    if (blockedAt(new V3(x, 0, z), 0.8, 0.5)) continue;
+    if (r < 0.3) { addGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.95, 12).translate(x, 0.6, z), M.containers[Math.floor(r * 13) % 4]); boxes.push(new THREE.Box3(new V3(x - 0.32, 0, z - 0.32), new V3(x + 0.32, 1.1, z + 0.32))); } // barrel
+    else if (r < 0.5) { addBox(x, z, side < 2 ? 1.8 : 0.5, side < 2 ? 0.5 : 1.8, 0.45, M.crateMat, 0.15, 1); } // bench
+    else if (r < 0.65) addGeo(new THREE.ConeGeometry(0.2, 0.6, 10).translate(x, 0.45, z), M.containers[3]); // cone
+    else if (r < 0.8) { addGeo(new THREE.CylinderGeometry(0.14, 0.16, 0.7, 10).translate(x, 0.5, z), M.containers[0]); } // hydrant
+    else addBox(x, z, 1.1, 0.9, 1.2, M.containers[(i % 3) + 1], 0.15, 1); // bins
+  }
+}
+
+// ---------- the other towns and small stops in between ----------
+function village(ox, oz, rand, n, spread, floorsMax = 2, tier = 0.1) {
+  const placed = [];
+  for (let k = 0, tries = 0; k < n && tries < n * 8; tries++) {
+    const x = ox + (rand() - 0.5) * spread, z = oz + (rand() - 0.5) * spread, w = 9 + Math.floor(rand() * 4), d = 8 + Math.floor(rand() * 3);
+    if (placed.some(p => Math.abs(p[0] - x) < (p[2] + w) / 2 + 5 && Math.abs(p[1] - z) < (p[3] + d) / 2 + 5) || blockedAt(new V3(x, 0, z), 8, 1)) continue;
+    placed.push([x, z, w, d]); k++;
+    house(x, z, w, d, 1 + Math.floor(rand() * floorsMax), wallMats[Math.floor(rand() * wallMats.length)], rand, Math.floor(rand() * 4), tier);
+    if (rand() < 0.5) car(x + w / 2 + 3, z, false, Math.floor(rand() * 4));
+  }
+  addPlane(ox, oz, spread + 20, 8, M.road, 0.03, 9); // a main street through it
 }
 
 function blockedAt(p, margin, y) {
@@ -507,11 +594,11 @@ function blockedAt(p, margin, y) {
 }
 function groundAt(x, z, y) { // highest surface under (x, z) that is no more than a step above y
   let g = 0;
-  for (const b of boxes) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z && b.max.y <= y + 0.45 && b.max.y > g) g = b.max.y;
+  for (const b of boxesNear(x, z)) if (x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z && b.max.y <= y + 0.45 && b.max.y > g) g = b.max.y;
   return g;
 }
 function collide(p, R, feet, height) { // circle vs AABB on the ground plane
-  for (const b of boxes) {
+  for (const b of boxesNear(p.x, p.z)) {
     if (b.max.y < feet + 0.45 || b.min.y > feet + height) continue;
     const cx = clamp(p.x, b.min.x, b.max.x), cz = clamp(p.z, b.min.z, b.max.z);
     const dx = p.x - cx, dz = p.z - cz, d2 = dx * dx + dz * dz;
@@ -526,9 +613,11 @@ function collide(p, R, feet, height) { // circle vs AABB on the ground plane
 }
 const ray = new THREE.Ray(), tmpV = new V3(), tmpV2 = new V3(), tmpV3 = new V3();
 // shortcut: linear scans over ~700 boxes; add a spatial grid if the map grows past a few thousand
-function segBlocked(a, b) {
-  const len = a.distanceTo(b); ray.origin.copy(a); ray.direction.subVectors(b, a).divideScalar(len);
-  for (const bx of boxes) if (ray.intersectBox(bx, tmpV) && tmpV.distanceTo(a) < len) return true;
+let segStamp = 0;
+function segBlocked(a, b) { // walks the grid cells along the segment
+  const len = a.distanceTo(b); ray.origin.copy(a); ray.direction.subVectors(b, a).divideScalar(len); segStamp++;
+  for (let t = 0; t < len + 4; t += 4) { const u = Math.min(t, len);
+    for (const bx of boxesNear(a.x + ray.direction.x * u, a.z + ray.direction.z * u)) { if (bx._s === segStamp) continue; bx._s = segStamp; if (ray.intersectBox(bx, tmpV) && tmpV.distanceTo(a) < len) return true; } }
   return false;
 }
 
@@ -606,7 +695,28 @@ const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({ size: 0.05, ma
 dust.frustumCulled = false; scene.add(dust);
 
 // ---------- characters: one rig for the player (third person) and the enemy wardens ----------
+// animated characters (falls back to the block figure if the model can't load)
+let charBase = null; const charClips = {};
+async function loadCharacter() {
+  if (charBase) return;
+  try {
+    const g = await new GLTFLoader().loadAsync('models/character.glb');
+    for (const c of g.animations) charClips[c.name] = c;
+    const box = new THREE.Box3().setFromObject(g.scene); g.scene.scale.setScalar(1.8 / (box.max.y - box.min.y));
+    charBase = g.scene;
+  } catch (err) { console.warn('Character model missing, using block figures:', err.message); }
+}
 function makeHuman(suit, trim, visorCol, armed) {
+  if (charBase) {
+    const g = new THREE.Group(), m = SkeletonUtils.clone(charBase); g.add(m);
+    let main = null;
+    m.traverse(o => { if (!o.isMesh) return; o.castShadow = true; o.frustumCulled = false; o.material = o.material.clone(); if (o.material.name === 'M_Joints') o.material.color.set(trim); else { o.material.color.set(suit); o.material.emissive.set(0xff3020); o.material.emissiveIntensity = 0; main = o.material; } o.material.roughness = 0.55; });
+    const stub = () => new THREE.Object3D(), mixer = new THREE.AnimationMixer(m);
+    const visor = { set emissiveIntensity(v) { if (main) main.emissiveIntensity = v > 6 ? 0.5 : 0; }, get emissiveIntensity() { return 0; } }; // hit flash
+    let gun = null;
+    if (armed) { gun = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.11, 0.62), M.gunmetal); gun.position.set(0.12, 1.22, 0.36); gun.castShadow = true; g.add(gun); }
+    return { g, hips: stub(), head: stub(), armL: stub(), armR: stub(), legL: stub(), legR: stub(), visor, vis: stub(), gun, mixer, actions: {}, cur: '' };
+  }
   const mat = new THREE.MeshStandardMaterial({ color: suit, roughness: 0.7, metalness: 0.1 });
   const armor = new THREE.MeshStandardMaterial({ color: trim, roughness: 0.45, metalness: 0.6 });
   const visor = new THREE.MeshStandardMaterial({ color: 0, emissive: visorCol, emissiveIntensity: 5 });
@@ -624,6 +734,17 @@ function makeHuman(suit, trim, visorCol, armed) {
   return { g, hips, head, armL, armR, legL, legR, visor, vis, gun };
 }
 
+function animRig(r, dt, mode, speed = 0) { // picks and blends the right animation for what the character is doing
+  if (!r.mixer || (r.g.parent && r.g.getWorldPosition(tmpV2).distanceTo(camera.position) > 160)) return;
+  const clip = mode === 'dead' ? 'Death01' : mode === 'air' ? 'Jump_Loop' : mode === 'dance' ? 'Dance_Loop' : mode === 'lobby' ? 'Idle_Loop' : mode === 'crouch' ? (speed > 0.3 ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop') : speed > 6.5 ? 'Sprint_Loop' : speed > 2.8 ? 'Jog_Fwd_Loop' : speed > 0.3 ? 'Walk_Loop' : 'Pistol_Idle_Loop';
+  if (r.cur !== clip && charClips[clip]) {
+    const a = r.mixer.clipAction(charClips[clip]);
+    if (clip === 'Death01') { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
+    a.reset().fadeIn(0.18).play(); r.actions[r.cur]?.fadeOut(0.18); r.actions[clip] = a; r.cur = clip;
+  }
+  const a = r.actions[clip]; if (a) a.timeScale = clip === 'Jog_Fwd_Loop' ? clamp(speed / 4.5, 0.7, 1.4) : clip === 'Walk_Loop' ? clamp(speed / 1.8, 0.6, 1.5) : 1;
+  r.mixer.update(dt);
+}
 // glider canopy for the descent
 function makeGlider() {
   const geo = new THREE.BoxGeometry(6.4, 0.25, 2, 16, 1, 1), p = geo.attributes.position;
@@ -868,7 +989,7 @@ function drawMapBg() {
   g.beginPath(); g.moveTo(W2M(-270), W2M(0)); g.lineTo(W2M(270), W2M(0)); g.moveTo(W2M(0), W2M(-270)); g.lineTo(W2M(0), W2M(270)); g.stroke();
   for (const b of boxes) { if (b.max.y < 1.5) continue; g.fillStyle = b.max.y > 12 ? '#d8c8ae' : '#9a907f'; g.fillRect(W2M(b.min.x), W2M(b.min.z), Math.max(1, (b.max.x - b.min.x) / 1000 * S), Math.max(1, (b.max.z - b.min.z) / 1000 * S)); }
   g.font = `600 ${Math.round(S / 24)}px "Chakra Petch", sans-serif`; g.textAlign = 'center';
-  for (const l of LOCATIONS) { const y = W2M(l.z) - S / 14; g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(l.n, W2M(l.x) + 1, y + 1); g.fillStyle = l.built ? '#fff' : '#cfc6b8'; g.fillText(l.n, W2M(l.x), y); }
+  for (const l of LOCATIONS) { const y = W2M(l.z) - S / 14; g.font = `600 ${Math.round(S / (l.small ? 32 : 24))}px "Chakra Petch", sans-serif`; g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(l.n, W2M(l.x) + 1, y + 1); g.fillStyle = l.built ? '#fff' : '#cfc6b8'; g.fillText(l.n, W2M(l.x), y); }
 }
 let mapBig = false;
 function drawMap() {
@@ -885,13 +1006,14 @@ mapC.addEventListener('click', toggleMap);
 
 // ---------- game state ----------
 const RAID = 600; // fail-safe; the zone ends the match well before this
-const P = { pos: new V3(), vel: new V3(), vy: 0, yaw: 0, pitch: 0, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, nextShot: 0, kick: 0, bob: 0, ground: true, climb: null, airT: 0, sprintK: 0, eye: 1.65, dip: 0, slide: 0, swayX: 0, swayY: 0, ads: 0, pick: 0 };
+const P = { pos: new V3(), vel: new V3(), vy: 0, yaw: 0, pitch: 0, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, nextShot: 0, kick: 0, bob: 0, ground: true, climb: null, airT: 0, sprintK: 0, eye: 1.65, dip: 0, slide: 0, swayX: 0, swayY: 0, ads: 0, pick: 0, down: false, out: false, bleed: 0, killer: null };
 let state = 'menu', clock = 0, raidT = RAID, carried = [], kills = 0, searchT = 0, exT = 0, dmg = 0, shake = 0, paused = false;
 let built = '', levelBoxes = 0, carrier, player, glider;
 const flight = { a: new V3(), b: new V3(), dir: new V3(), t: 0, len: 0 };
 const input = { f: 0, b: 0, l: 0, r: 0, sprint: false, fire: false, fireEdge: false, use: false, jump: false, jx: 0, jy: 0 };
 
 async function build(q) {
+  await loadCharacter();
   $('play').disabled = true;
   const load = $('load'); load.classList.remove('hide');
   await buildMaterials(q, t => load.textContent = t);
@@ -900,7 +1022,7 @@ async function build(q) {
   boxes.length = 0; lampSpots.length = 0; ladders.length = 0; navNodes.length = 0; spawnPts.loot = []; spawnPts.walkers = []; spawnPts.drones = [];
   const rand = rng(1234);
   addPlane(0, 0, 1200, 1200, M.terrain, 0, 16);
-  buildTown(rand); buildYard(LOCATIONS[1].x, LOCATIONS[1].z); buildOutposts(rand);
+  makeWallMats(); buildTown(rand); buildYard(LOCATIONS[1].x, LOCATIONS[1].z); buildOutposts(rand);
   flushStatics(); buildFoliage(q);
   for (const l of lamps) scene.remove(l);
   lamps.length = 0;
@@ -928,7 +1050,7 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   net.remotes.clear(); lastHit = '';
   const R0 = Math.random; if (nm) Math.random = rng(nm.seed); // same loot for every online player
   let lid = 0; for (const s of spawnPts.loot) if (Math.random() < 0.85) { const l = makeLoot(s); l.id = `i${lid++}`; loots.push(l); }
-  Math.random = R0;
+  Math.random = R0; gridN = -1;
   // wardens and drones are kept for other modes; the 20-player drop uses bots (solo) or real players (online)
   exfil.position.copy(EXFILS[nm ? nm.exfil : Math.floor(Math.random() * EXFILS.length)]);
   setTimeOfDay(['day', 'sunset', 'night'][nm ? nm.seed % 3 : Math.floor(Math.random() * 3)]);
@@ -938,14 +1060,14 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   const side = new V3(-flight.dir.z, 0, flight.dir.x).multiplyScalar(off);
   flight.a.copy(side).addScaledVector(flight.dir, -480).setY(210); flight.b.copy(side).addScaledVector(flight.dir, 480).setY(210);
   flight.t = 0; flight.len = 960;
-  zoneStart(nm ? rng(nm.seed ^ 0x5eed) : Math.random); pickups.length = 0; net.puppets.clear();
+  zoneStart(nm ? rng(nm.seed ^ 0x5eed) : Math.random); clearSquad(); pickups.length = 0; net.puppets.clear();
   lobbySkill = 0.2 + Math.random() * 0.25; // some lobbies are tougher than others
   net.host = nm ? nm.host : 0;
   const nBots = nm ? (nm.host === net.id ? nm.bots || 0 : 0) : 29;
   for (let i = 0; i < nBots; i++) { const b = makeBot(i); b.team = nm ? 1000 + i : cfg.mode === 'duo' ? (i === 0 ? 0 : 1 + Math.floor((i - 1) / 2)) : i + 1; if (b.team === 0) { b.name = 'Partner'; b.skill = 0.55; } enemies.push(b); }
   carrier.position.copy(flight.a); carrier.rotation.set(0, Math.atan2(flight.dir.x, flight.dir.z), 0); carrier.visible = true;
   inv.fill(null); inv[0] = { kind: 'weapon', id: 'pistol', t: 0, mag: 8 }; sel = 0; equip();
-  Object.assign(P, { hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, vy: 0, kick: 0, climb: null, yaw: Math.atan2(-flight.dir.x, -flight.dir.z), pitch: -0.3 });
+  Object.assign(P, { down: false, out: false, bleed: 0, killer: null, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, vy: 0, kick: 0, climb: null, yaw: Math.atan2(-flight.dir.x, -flight.dir.z), pitch: -0.3 });
   P.vel.set(0, 0, 0);
   raidT = RAID; carried = []; kills = 0; searchT = exT = dmg = 0;
   state = 'plane'; player.g.visible = false;
@@ -1114,7 +1236,7 @@ function updateAir(dt) {
   const arm = gliding ? 2.7 : 1.3 + Math.sin(clock * 9) * 0.05;
   pr.armL.rotation.set(0, 0, -arm); pr.armR.rotation.set(0, 0, arm); pr.gun.visible = false;
   pr.legL.rotation.x = gliding ? 0.1 : 0.3; pr.legR.rotation.x = gliding ? -0.1 : 0.4;
-  glider.rotation.x = -pr.hips.rotation.x;
+  glider.rotation.x = -pr.hips.rotation.x; animRig(pr, dt, 'air');
   if (wind) wind.gain.value = gliding ? 0.06 : 0.12 + 0.1 * Math.max(mz, 0);
   if (P.pos.y <= ground + 0.01) land(ground);
 }
@@ -1172,7 +1294,7 @@ function damage(e, n, head, at) {
   dmgNumber(e, n, head ? '#ffd84a' : shieldHit ? '#6cc4ff' : '#ffffff');
   if (e.state !== 'combat') { e.state = 'combat'; e.react = 0.3; e.lastSeen.copy(P.pos); e.seenAgo = 0; }
   burst(at, 8, shieldHit ? [0.6, 1.4, 3] : [1.2, 1.6, 2.2], 5, 1);
-  if (e.hp <= 0) kill(e);
+  if (e.hp <= 0) knockOrKill(e, 'You');
 }
 // damage numbers: hits on the same target within a second stack into one growing number
 const dmgNums = [];
@@ -1193,7 +1315,7 @@ function updateDmgNums(dt) {
   }
 }
 function kill(e, by = 'You') {
-  e.dead = true; e.vy = 0; if (by === 'You') kills++;
+  e.dead = true; e.down = false; e.vy = 0; if (by === 'You') kills++;
   if (e.kind === 'bot') {
     e.rig.visor.emissiveIntensity = 0; sfx('boom', 0.4 * clamp(1 - e.pos.distanceTo(P.pos) / 150, 0, 1));
     toast(`${by} eliminated ${e.name}`, by === 'You' ? '#ffd84a' : undefined);
@@ -1253,14 +1375,79 @@ function renderInv() {
   setText('held', s ? itemName(s) : 'Empty hands');
 }
 let lastHit = '';
-function hurt(n, by) {
-  if (state !== 'play') return; if (by) lastHit = by;
+function hurt(n, by, src) {
+  if (state !== 'play' || P.out) return; if (by) lastHit = by; if (src) P.killer = src;
+  if (P.down) { P.bleed -= n; dmg = 1; sfx('hurt', 0.4); if (P.bleed <= 0) playerOut(); return; }
   if (P.sh > 0) { const a = Math.min(P.sh, n); P.sh -= a; n -= a; if (P.sh <= 0) { sfx('crack'); toast('Shield broken', '#45a8ff'); } }
   P.hp -= n; dmg = 1; shake = 0.25; sfx('hurt', 0.6); P.useT = 0;
-  if (P.hp <= 0) { P.hp = 0; endRaid('kia'); }
+  if (P.hp <= 0) { P.hp = 0; teamUp(ME.team, ME) ? knockPlayer() : playerOut(); }
+}
+// ---------- duos: knocked players bleed out unless a teammate revives them; a team wipe finishes everyone ----------
+const canKnock = () => cfg.mode === 'duo' && !net.on;
+function teamUp(team, skip) { // is anyone on this team still standing?
+  if (!canKnock()) return false;
+  if (team === ME.team && skip !== ME && state === 'play' && !P.out && !P.down) return true;
+  return enemies.some(b => b.kind === 'bot' && b !== skip && b.team === team && !b.dead && !b.down);
+}
+function downMate(e) { if (!canKnock()) return null; if (e.team === ME.team && P.down) return ME; return enemies.find(b => b.kind === 'bot' && b !== e && b.team === e.team && b.down && !b.dead) || null; }
+function knockPlayer() { Object.assign(P, { down: true, bleed: 100, hp: 0, sh: 0, useT: 0, reload: 0, ads: 0 }); sfx('crack'); banner('Knocked! Crawl to your partner for a revive', 3); }
+function revive(t) {
+  if (t === ME) { P.down = false; P.hp = 30; banner('Revived', 2); sfx('loot'); }
+  else { t.down = false; t.hp = 30; t.reviveT = 0; toast(`${t.name} is back up`, '#9cc5a1'); }
+}
+function playerOut() {
+  P.down = false; P.hp = 0;
+  const mate = enemies.find(b => b.kind === 'bot' && b.team === ME.team && !b.dead && !b.down);
+  if (!mate) for (const b of enemies) if (b.kind === 'bot' && b.team === ME.team && b.down && !b.dead) kill(b, lastHit || 'The zone');
+  startReplay(mate ? () => { P.out = true; banner(`Spectating ${mate.name}`, 3); } : () => endRaid('kia'));
+}
+function knockOrKill(e, by) {
+  if (e.kind === 'bot' && !e.down && teamUp(e.team, e)) { Object.assign(e, { down: true, hp: 100, sh: 0, foe: null, reviveT: 0, knockBy: by }); toast(`${by} knocked ${e.name}`, by === 'You' ? '#ffd84a' : undefined); return; }
+  kill(e, by);
+  if (canKnock() && e.kind === 'bot' && !teamUp(e.team)) {
+    for (const b of enemies) if (b.kind === 'bot' && b.team === e.team && b.down && !b.dead) kill(b, by);
+    if (e.team === ME.team && P.down) playerOut();
+  }
+}
+// ---------- elimination replay: the last 5 s from the killer's side ----------
+const replayBuf = []; let replay = null, recT = 0;
+function recordReplay(dt) {
+  if ((recT -= dt) > 0) return; recT = 0.05;
+  const b = [];
+  for (const e of enemies) if (e.kind === 'bot' && !e.dead && e.mode === 'ground' && e.pos.distanceTo(P.pos) < 120) b.push([e, e.pos.x, e.pos.y, e.pos.z, e.yaw, e.down]);
+  replayBuf.push({ x: P.pos.x, y: P.pos.y, z: P.pos.z, yaw: P.yaw, down: P.down, b }); if (replayBuf.length > 100) replayBuf.shift();
+}
+function startReplay(then) {
+  if (net.on || replayBuf.length < 20) return then();
+  replay = { i: 0, t: 0, then, frames: replayBuf.splice(0) };
+  $('prompt').classList.add('hide'); gun.visible = false; $('scope').classList.add('hide');
+  banner(`Replay · eliminated by ${lastHit || 'the zone'}`, 5);
+}
+function replayStep(dt) {
+  const R = replay; R.t += dt * (R.i > R.frames.length - 20 ? 0.5 : 1); // slow motion for the last second
+  const i = Math.min(R.frames.length - 1, Math.floor(R.t / 0.05)), f = R.frames[i], prev = R.frames[Math.max(0, i - 1)];
+  R.i = i;
+  player.g.visible = true; player.g.position.set(f.x, f.y, f.z); player.g.rotation.y = f.yaw + Math.PI;
+  animRig(player, dt, f.down ? 'crouch' : 'move', Math.hypot(f.x - prev.x, f.z - prev.z) / 0.05);
+  let k = null;
+  for (const [e, x, y, z, yaw, down] of f.b) {
+    const p = prev.b.find(q => q[0] === e), sp = p ? Math.hypot(x - p[1], z - p[3]) / 0.05 : 0;
+    e.g.visible = true; e.g.position.set(x, y, z); e.g.rotation.y = yaw; animRig(e.rig, dt, down ? 'crouch' : 'move', sp);
+    if (e === P.killer) k = e.g.position;
+  }
+  const to = tmpV.set(f.x, f.y + 1, f.z);
+  if (k) { fwdV.subVectors(to, k).setY(0).normalize(); camera.position.set(k.x, k.y + 2.1, k.z).addScaledVector(fwdV, -2.6).add(tmpV2.set(-fwdV.z, 0, fwdV.x).multiplyScalar(0.8)); }
+  else camera.position.set(f.x + Math.sin(R.t * 0.4) * 7, f.y + 3.5, f.z + Math.cos(R.t * 0.4) * 7);
+  camera.lookAt(to);
+  if (R.t >= R.frames.length * 0.05 + 1 || input.useEdge) {
+    replay = null; input.useEdge = false; player.g.visible = false;
+    for (const e of enemies) if (e.kind === 'bot' && !e.hide) e.g.position.copy(e.pos);
+    R.then();
+  }
 }
 
 function updatePlayer(dt) {
+  if (P.out) { input.fireEdge = false; return; }
   if (P.climb) { // ladder
     const L = P.climb; P.pos.x = L.p.x; P.pos.z = L.p.z; P.pos.y += 3.5 * dt; P.vel.set(0, 0, 0);
     if (P.pos.y >= L.top) { P.pos.y = L.top; P.pos.addScaledVector(L.n, -1.3); P.climb = null; }
@@ -1270,16 +1457,16 @@ function updatePlayer(dt) {
   const right = tmpV2.set(-fwdV.z, 0, fwdV.x);
   let mx = input.r - input.l + input.jx, mz = input.f - input.b - input.jy;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
-  const sprint = input.sprint && mz > 0.3 && P.reload <= 0 && !input.crouch;
+  const sprint = !P.down && input.sprint && mz > 0.3 && P.reload <= 0 && !input.crouch;
   if (input.crouch && !P.crouch && sprint === false && input.sprint && P.ground && P.vel.length() > 6) P.slide = 0.75; // slide out of a sprint
   P.crouch = input.crouch; P.slide = Math.max(0, (P.slide || 0) - dt);
-  const speed = P.slide > 0 ? 9.5 * P.slide / 0.75 + 3 : P.useT > 0 ? 2 : P.crouch ? 2.6 : sprint ? 7.6 : 4.6;
+  const speed = P.down ? 1.3 : P.slide > 0 ? 9.5 * P.slide / 0.75 + 3 : P.useT > 0 ? 2 : P.crouch ? 2.6 : sprint ? 7.6 : 4.6;
   P.sprintK = lerp(P.sprintK || 0, sprint ? 1 : 0, 1 - Math.exp(-6 * dt));
-  P.eye = lerp(P.eye ?? 1.65, P.crouch || P.slide > 0 ? 1.1 : 1.65, 1 - Math.exp(-12 * dt));
+  P.eye = lerp(P.eye ?? 1.65, P.down ? 0.5 : P.crouch || P.slide > 0 ? 1.1 : 1.65, 1 - Math.exp(-12 * dt));
   const want = tmpV3.set(0, 0, 0).addScaledVector(fwdV, mz * speed).addScaledVector(right, mx * speed);
   P.vel.lerp(want, 1 - Math.exp(-(P.ground ? 12 : 3) * dt));
   P.pos.addScaledVector(P.vel, dt);
-  if (input.jump && P.ground) { P.vy = 6.2; P.ground = false; }
+  if (input.jump && P.ground && !P.down) { P.vy = 6.2; P.ground = false; }
   input.jump = false;
   P.vy -= 18 * dt; P.pos.y += P.vy * dt;
   collide(P.pos, 0.38, P.pos.y, 1.8);
@@ -1288,6 +1475,7 @@ function updatePlayer(dt) {
   const ob = P.bob; P.bob += dt * P.vel.length() * 1.9 * (P.ground && P.vel.length() > 0.5 && !P.slide ? 1 : 0);
   if (Math.floor(ob / Math.PI) !== Math.floor(P.bob / Math.PI)) sfx('click', 0.12 + P.sprintK * 0.08, 0.5 + Math.random() * 0.15); // footsteps
   P.dip = Math.max(0, (P.dip || 0) - dt * 1.2);
+  if (P.down) { input.fireEdge = false; return; }
   const slot = inv[sel];
   if (slot?.kind === 'weapon') {
     const def = WEAPONS[slot.id];
@@ -1311,6 +1499,12 @@ function updateCamera(dt) {
   const s = shake > 0 ? shake * 0.04 : 0;
   const third = state === 'play' && cfg.view === 'third' && (P.ads || 0) < 0.5, scoped = !$('scope').classList.contains('hide');
   gun.visible = state === 'play' && !third && !scoped;
+  if (state === 'play' && P.out) { // spectating your partner
+    const m = enemies.find(b => b.kind === 'bot' && b.team === ME.team && !b.dead) || { pos: P.pos };
+    const pitch = clamp(-P.pitch, -0.4, 1.1); gun.visible = false; player.g.visible = false;
+    camera.position.set(m.pos.x + Math.sin(P.yaw) * Math.cos(pitch) * 5, m.pos.y + 1.6 + Math.sin(pitch) * 5, m.pos.z + Math.cos(P.yaw) * Math.cos(pitch) * 5);
+    camera.lookAt(m.pos.x, m.pos.y + 1.4, m.pos.z); return;
+  }
   if (state === 'play') {
     camera.rotation.set(P.pitch + (Math.random() - 0.5) * s, P.yaw + (Math.random() - 0.5) * s, 0, 'YXZ');
     camera.position.set(P.pos.x, P.pos.y + (P.eye ?? 1.65) - P.dip + Math.sin(P.bob * 2) * 0.035 * (1 + P.sprintK), P.pos.z);
@@ -1320,6 +1514,7 @@ function updateCamera(dt) {
       camera.getWorldDirection(fwdV); camera.position.addScaledVector(fwdV, -3.2).add(tmpV.set(-fwdV.z, 0, fwdV.x).normalize().multiplyScalar(0.75)); camera.position.y += 0.15;
       player.g.position.copy(P.pos); player.g.rotation.y = P.yaw + Math.PI;
       const sw = Math.sin(P.bob) * 0.6 * Math.min(1, P.vel.length() / 3); player.legL.rotation.x = sw; player.legR.rotation.x = -sw;
+      animRig(player, dt, P.down || P.crouch || P.slide > 0 ? 'crouch' : 'move', P.vel.length());
     }
     P.kick = Math.max(0, P.kick - dt * 10);
     const a = P.ads || 0;
@@ -1414,6 +1609,7 @@ function updateEnemies(dt) {
   }
 }
 function deadAnim(e, dt) {
+  if (e.rig?.mixer) return animRig(e.rig, dt, 'dead');
   if (e.kind === 'drone') { const g = e.g, fl = groundAt(g.position.x, g.position.z, g.position.y) + 0.45; if (g.position.y > fl) { e.vy -= 12 * dt; g.position.y = Math.max(fl, g.position.y + e.vy * dt); g.rotation.z += dt * 4; } }
   else if (e.rig.hips.rotation.x > -1.45) { e.fallZ ??= (Math.random() - 0.5) * 1.2; e.rig.hips.rotation.z = lerp(e.rig.hips.rotation.z, e.fallZ, dt * 4); e.rig.hips.rotation.x -= dt * 4; e.rig.hips.position.y = Math.max(0.25, e.rig.hips.position.y - dt * 2); }
 }
@@ -1512,6 +1708,10 @@ function updateWorld(dt) {
   for (let i = pickups.length - 1; i >= 0; i--) { const p = pickups[i]; p.t += dt * 5; p.g.position.lerp(tmpV.set(P.pos.x, P.pos.y + 1.1, P.pos.z), Math.min(1, p.t)); p.g.scale.setScalar(Math.max(0.01, 1 - p.t)); if (p.t >= 1) { scene.remove(p.g); pickups.splice(i, 1); } }
   P.pick = Math.max(0, (P.pick || 0) - dt * 0.4);
   updateZone(dt);
+  if (P.down && (P.bleed -= 4 * dt) <= 0) return playerOut();
+  if (P.out && !enemies.some(b => b.kind === 'bot' && b.team === ME.team && !b.dead)) return endRaid('kia');
+  if (replay) return;
+  const dm = !P.down && !P.out && canKnock() ? enemies.find(b => b.kind === 'bot' && b.down && !b.dead && b.team === ME.team && b.pos.distanceTo(P.pos) < 2.3) : null;
   input.useEdge = false;
   let near = null, nd = 2.3;
   for (const l of loots) {
@@ -1522,9 +1722,13 @@ function updateWorld(dt) {
   }
   let lad = null;
   if (!near && !P.climb) for (const L of ladders) if (Math.hypot(L.p.x - P.pos.x, L.p.z - P.pos.z) < 1.3 && P.pos.y < L.top - 1) { lad = L; break; }
-  if ((near || lad) && state === 'play' && !P.climb) {
+  if (dm) {
+    $('prompt').classList.remove('hide'); $('ptext').textContent = `Hold ${useKey()} to revive ${dm.name}`;
+    if (input.use) { searchT += dt; if (searchT >= 5) { revive(dm); searchT = 0; } } else searchT = 0;
+    $('pfill').style.width = `${(searchT / 5) * 100}%`;
+  } else if ((near || lad) && state === 'play' && !P.climb && !P.down && !P.out) {
     $('prompt').classList.remove('hide');
-    const k = isTouch ? 'USE' : 'E';
+    const k = useKey();
     $('ptext').textContent = lad ? `Hold ${k} to climb` : near.crate ? `Hold ${k} to open chest` : `Press ${k}: ${!inv.includes(null) && (near.item.kind === 'weapon' || near.item.kind === 'heal') ? 'swap for' : 'pick up'} ${itemName(near.item)}`;
     const need = lad ? 0.2 : near.hold;
     if (!lad && !near.crate) { if (input.useEdge) takeLoot(near); searchT = 0; }
@@ -1553,12 +1757,13 @@ function updateHud() {
   const m = Math.floor(Math.max(0, raidT) / 60), s = Math.floor(Math.max(0, raidT) % 60);
   setText('timer', `${m}:${String(s).padStart(2, '0')}`); $('timer').classList.toggle('low', raidT < 60);
   setText('loot', `${cfg.mode === 'duo' ? 'Duos' : 'Solo'} · ${carried.reduce((a, l) => a + l.v, 0)} cr in valuables`);
-  setText('hpv', String(Math.ceil(P.hp))); $('hpfill').style.width = `${P.hp}%`;
+  setText('hpv', String(Math.ceil(P.hp))); $('hpfill').style.width = `${P.down ? P.bleed : P.hp}%`; $('hpfill').style.background = P.down ? 'var(--red)' : '';
   setText('shv', String(Math.ceil(P.sh))); $('shfill').style.width = `${P.sh}%`;
   const cur = inv[sel];
   $('ammo').firstChild.textContent = !cur ? '– ' : cur.kind === 'heal' ? (P.useT > 0 ? `Using ${(HEALS[cur.id].time - P.useT).toFixed(1)}s ` : `×${cur.count} `) : P.reload > 0 ? 'Reloading ' : `${cur.mag} `;
   $('ammo').lastChild.textContent = cur?.kind === 'weapon' ? `/ ${P.reserve}` : '';
   setText('alive', `${enemies.filter(e => (e.kind === 'bot' || e.kind === 'remote') && !e.dead).length + 1} alive`);
+  updateSquad();
   setText('kills', `${kills} kill${kills === 1 ? '' : 's'}`);
   setText('alt', state === 'fall' || state === 'glide' ? `${state === 'glide' ? 'Gliding' : 'Freefall'} · ${Math.round(P.pos.y - groundAt(P.pos.x, P.pos.z, P.pos.y))} m` : state === 'plane' ? 'Pick your landing spot on the map' : Math.hypot(P.pos.x - zone.c.x, P.pos.z - zone.c.z) > zone.r ? 'Outside the zone: get inside!' : zoneText());
   bannerT -= 1 / 60; $('banner').style.opacity = bannerT > 0 ? 1 : 0;
@@ -1595,6 +1800,8 @@ function frame(t) {
     lobbyScene(dt);
     gun.visible = false;
   } else if (!paused) {
+    if (replay) { replayStep(dt); updateSparks(dt); updateLights(dt); composer.render(dt); return; }
+    if (state === 'play' && !net.on && !P.out) recordReplay(dt);
     if (carrier.visible) flyCarrier(dt);
     if (state === 'plane') updatePlane(dt);
     else if (state === 'fall' || state === 'glide') updateAir(dt);
@@ -1618,7 +1825,7 @@ function frame(t) {
 // ---------- solo: 19 bots that ride the aircraft, drop, loot and fight like players ----------
 const BOT_NAMES = ['Rook', 'Vesper', 'Kilo', 'Marlow', 'Juno', 'Brask', 'Tally', 'Odin', 'Pike', 'Sable', 'Nyx', 'Corvid', 'Hale', 'Ember', 'Quill', 'Dune', 'Moss', 'Ratchet', 'Wren', 'Ash', 'Bishop', 'Cinder', 'Drift', 'Echo', 'Flint', 'Grim', 'Halo', 'Ivy', 'Jinx', 'Knox'];
 let lobbySkill = 0.3;
-const ME = { me: true, name: 'You', team: 0, pos: P.pos, get dead() { return state !== 'play'; } };
+const ME = { me: true, name: 'You', team: 0, pos: P.pos, get dead() { return state !== 'play' || P.out; }, get down() { return P.down; } };
 const bA = new V3(), bB = new V3(), bC = new V3();
 const dps = w => w ? WEAPONS[w.id].dmg * weaponMul(w.t) * WEAPONS[w.id].pellets / WEAPONS[w.id].rate : 0;
 function makeBot(i) {
@@ -1644,6 +1851,14 @@ function updateBot(e, dt) {
     return;
   }
   if (e.mode === 'air') return botAir(e, dt);
+  if (e.down) { // knocked: bleed out slowly, crawl toward a teammate
+    if ((e.hp -= 4 * dt) <= 0) return knockOrKill(e, e.knockBy);
+    const m = e.team === ME.team && !P.down && !P.out ? ME : enemies.find(b => b.kind === 'bot' && b.team === e.team && !b.dead && !b.down);
+    let sp = 0;
+    if (m) { const dir = bA.subVectors(m.pos, e.pos).setY(0), len = dir.length(); if (len > 1.5) { e.pos.addScaledVector(dir.divideScalar(len), 1.2 * dt); e.yaw = Math.atan2(dir.x, dir.z); sp = 1.2; } }
+    collide(e.pos, 0.4, e.pos.y, 1.8); e.pos.y = groundAt(e.pos.x, e.pos.z, e.pos.y + 0.1);
+    e.g.position.copy(e.pos); e.g.rotation.y = e.yaw; animRig(rig, dt, 'crouch', sp); return;
+  }
   e.flash = Math.max(0, e.flash - dt); rig.visor.emissiveIntensity = e.flash > 0 ? 20 : 5;
   if ((e.thinkT -= dt) <= 0) { e.thinkT = 0.3 + Math.random() * 0.15; botThink(e); }
   let goal = null, speed = 4.4, face = true;
@@ -1659,6 +1874,9 @@ function updateBot(e, dt) {
     else if (e.wpn.mag <= 0) e.reload = WEAPONS[e.wpn.id].type === 'shotgun' ? 2.4 : 1.8;
     else if (e.vis && e.react <= 0 && clock >= e.nextShot) botShoot(e, f, d, def);
   } else if (e.healT > 0) { if ((e.healT -= dt) <= 0) botHeal(e); }
+  else if ((e.dm = downMate(e)) && e.dm.pos.distanceTo(e.pos) < 60) { // go pick up a knocked teammate
+    if (e.dm.pos.distanceTo(e.pos) > 1.6) goal = e.dm.pos; else if ((e.reviveT = (e.reviveT || 0) + dt) >= 5) { revive(e.dm); e.reviveT = 0; }
+  }
   else goal = e.via && e.pos.distanceTo(e.via) > 1.5 ? e.via : e.goal;
   if (!f) speed = e.goalLoot || e.team === ME.team ? 5.6 : 4.4; // run between spots
   let moving = 0;
@@ -1679,6 +1897,7 @@ function updateBot(e, dt) {
   e.g.position.copy(e.pos); e.g.rotation.y = e.yaw;
   e.walk += dt * moving * 3; const sw = Math.sin(e.walk) * 0.6 * Math.min(1, moving / 2);
   rig.legL.rotation.x = sw; rig.legR.rotation.x = -sw;
+  animRig(rig, dt, 'move', moving);
 }
 function botAir(e, dt) {
   const rig = e.rig, to = bA.subVectors(e.landAt, e.pos).setY(0), dist = to.length(), gl = e.glider.visible;
@@ -1688,7 +1907,7 @@ function botAir(e, dt) {
   const ground = groundAt(e.pos.x, e.pos.z, e.pos.y);
   if (!gl && e.pos.y - ground < 70) e.glider.visible = true;
   rig.hips.rotation.x = gl ? 0.1 : 1.3; rig.armL.rotation.z = gl ? -2.7 : -1.3; rig.armR.rotation.z = gl ? 2.7 : 1.3; e.glider.rotation.x = -rig.hips.rotation.x;
-  e.g.position.copy(e.pos); e.g.rotation.y = Math.atan2(e.vel.x, e.vel.z);
+  e.g.position.copy(e.pos); e.g.rotation.y = Math.atan2(e.vel.x, e.vel.z); animRig(rig, dt, 'air');
   if (e.pos.y <= ground + 0.01) {
     e.pos.y = ground; e.mode = 'ground'; e.glider.visible = false; e.stuckPos.copy(e.pos);
     rig.hips.rotation.x = 0; rig.armL.rotation.z = e.armZ[0]; rig.armR.rotation.z = e.armZ[1];
@@ -1768,14 +1987,14 @@ function botShoot(e, f, d, def) {
   }
   if (!n) return;
   n = Math.round(n);
-  if (f.me) return net.on ? net.send({ t: 'bdmg', target: net.id, dmg: n, by: e.name }) : hurt(n, e.name);
+  if (f.me) return net.on ? net.send({ t: 'bdmg', target: net.id, dmg: n, by: e.name }) : hurt(n, e.name, e);
   if (f.kind === 'remote') return net.send({ t: 'bdmg', target: f.id, dmg: n, by: e.name });
   botHurt(f, n, e.name, e);
 }
 function botHurt(f, n, by, src) {
   if (f.sh > 0) { const a = Math.min(f.sh, n); f.sh -= a; n -= a; }
   f.hp -= n; f.flash = 0.08; if (!f.foe && src) { f.foe = src; f.react = 0.3; }
-  if (f.hp <= 0) kill(f, by);
+  if (f.hp <= 0) knockOrKill(f, by);
 }
 
 // ---------- online: talks to server/server.mjs on the same host ----------
@@ -1849,6 +2068,7 @@ function updateRemote(r, dt) {
   rig.hips.rotation.x = r.st === 1 ? 1.3 : r.st === 2 ? 0.1 : 0;
   r.walk += dt * (air ? 0 : v) * 3; const sw = Math.sin(r.walk) * 0.6 * Math.min(1, v / 2);
   rig.legL.rotation.x = sw; rig.legR.rotation.x = -sw; rig.visor.emissiveIntensity = r.flash > 0 ? 20 : 5; r.flash = Math.max(0, r.flash - dt);
+  animRig(rig, dt, air ? 'air' : 'move', air ? 0 : v);
 }
 
 // ---------- home, settings and online screens ----------
@@ -1873,11 +2093,11 @@ function applyCfg() {
   const pb = $('padBinds'); pb.innerHTML = '';
   for (const k in PAD_LABELS) {
     const s = document.createElement('span'), btn = document.createElement('button');
-    s.textContent = PAD_LABELS[k]; btn.type = 'button'; btn.textContent = PAD_NAMES[cfg.pad[k]] || `Button ${cfg.pad[k]}`;
+    s.textContent = PAD_LABELS[k]; btn.type = 'button'; btn.textContent = padName(cfg.pad[k]);
     btn.addEventListener('click', () => { padRebind = k; btn.textContent = 'Press a button'; btn.classList.add('wait'); });
     pb.append(s, btn);
   }
-  $('camView').value = cfg.view; $('fpsCap').value = String(cfg.fpsCap);
+  $('camView').value = cfg.view; $('padLayout').value = cfg.padLayout || 'ps'; $('fpsCap').value = String(cfg.fpsCap);
   const K = cfg.keys;
   if (!isTouch) $('keys').textContent = `${[K.forward, K.left, K.back, K.right].map(keyName).join(' ')} move · Mouse aims, click fires · ${keyName(K.jump)} jumps, drops and opens the glider · ${keyName(K.use)} search or climb · ${keyName(K.reload)} reload · 1–5 or wheel switch slots · Right mouse aims · ${keyName(K.view)} first/third person · ${keyName(K.map)} map`;
   cfgSave();
@@ -1889,6 +2109,7 @@ addEventListener('keydown', e => { // capture: a key pressed while rebinding nev
 }, true);
 for (const k in RANGES) $(k).addEventListener('input', () => { cfg[k] = +$(k).value; applyCfg(); });
 $('camView').addEventListener('change', () => { cfg.view = $('camView').value; cfgSave(); });
+$('padLayout').addEventListener('change', () => { cfg.padLayout = $('padLayout').value; cfgSave(); applyCfg(); });
 $('fpsCap').addEventListener('change', () => { cfg.fpsCap = +$('fpsCap').value; cfgSave(); });
 $('winMode').addEventListener('change', () => { const fs = !!(document.fullscreenElement || document.webkitFullscreenElement); if (($('winMode').value === 'full') !== fs) toggleFullscreen(); });
 document.addEventListener('fullscreenchange', () => { $('winMode').value = document.fullscreenElement ? 'full' : 'window'; });
@@ -1928,11 +2149,12 @@ function updateZone(dt) {
   zoneMesh.position.x = zone.c.x; zoneMesh.position.z = zone.c.z; zoneMesh.scale.set(Math.max(zone.r, 0.5), 1, Math.max(zone.r, 0.5));
   if ((zone.tick += dt) < 1) return; zone.tick = 0;
   const out = p => Math.hypot(p.x - zone.c.x, p.z - zone.c.z) > zone.r, d = s[3];
-  if (state === 'play' && out(P.pos)) {
+  if (state === 'play' && !P.out && out(P.pos)) {
     if (net.on) net.send({ t: 'zone', dmg: d });
-    else { P.hp -= d; dmg = 0.6; sfx('hurt', 0.3); if (P.hp <= 0) { P.hp = 0; lastHit = 'the zone'; endRaid('kia'); } }
+    else if (P.down) P.bleed -= d;
+    else { P.hp -= d; dmg = 0.6; sfx('hurt', 0.3); if (P.hp <= 0) { P.hp = 0; lastHit = 'the zone'; P.killer = null; teamUp(ME.team, ME) ? knockPlayer() : playerOut(); } }
   }
-  for (const e of enemies) if (e.kind === 'bot' && !e.dead && e.mode === 'ground' && out(e.pos)) { e.hp -= d; if (e.hp <= 0) kill(e, 'The zone'); }
+  for (const e of enemies) if (e.kind === 'bot' && !e.dead && e.mode === 'ground' && out(e.pos)) { e.hp -= d; if (e.hp <= 0) knockOrKill(e, 'The zone'); }
 }
 const zoneText = () => { const s = ZONE[zone.stage]; if (!s) return ''; const w = s[0] - zone.t; return w > 0 ? `Zone closes in ${Math.floor(w / 60)}:${String(Math.floor(w % 60)).padStart(2, '0')}` : zone.r > zone.toR + 0.5 ? 'Zone closing' : ''; };
 
@@ -1941,7 +2163,7 @@ const foliage = new THREE.Group(); scene.add(foliage);
 function buildFoliage(q) {
   for (const m of [...foliage.children]) { m.geometry.dispose(); foliage.remove(m); }
   const rand = rng(99), k = q.lamps >= 6 ? 1 : q.lamps >= 4 ? 0.7 : 0.45, pts = [];
-  const free = (x, z) => !(Math.abs(x) < 140 && Math.abs(z) < 140) && !LOCATIONS.some(l => Math.hypot(x - l.x, z - l.z) < (l.built ? 95 : 40)) && !boxes.some(b => x > b.min.x - 1 && x < b.max.x + 1 && z > b.min.z - 1 && z < b.max.z + 1);
+  const free = (x, z) => !(Math.abs(x) < 140 && Math.abs(z) < 140) && !LOCATIONS.some(l => Math.hypot(x - l.x, z - l.z) < (l.small ? 45 : l.n === 'Ashford' ? 0 : 75)) && !boxes.some(b => x > b.min.x - 1 && x < b.max.x + 1 && z > b.min.z - 1 && z < b.max.z + 1);
   for (let i = 0; i < 3600 * k && pts.length < 2600 * k; i++) { const x = (rand() - 0.5) * 980, z = (rand() - 0.5) * 980; if (free(x, z)) pts.push([x, z, rand()]); }
   const lumpy = (r, det, sq) => { const g = new THREE.IcosahedronGeometry(r, det), p = g.attributes.position; for (let i = 0; i < p.count; i++) { const s = 0.75 + 0.45 * hash2(p.getX(i) * 2.3, p.getY(i) * 2.3, p.getZ(i) * 2.3); p.setXYZ(i, p.getX(i) * s, p.getY(i) * s * sq, p.getZ(i) * s); } g.computeVertexNormals(); return g; };
   const rockMat = new THREE.MeshStandardMaterial({ color: 0x6d6a64, roughness: 0.95, flatShading: true }), bushMat = new THREE.MeshStandardMaterial({ color: 0x3f4d1c, roughness: 0.9, flatShading: true });
@@ -1969,7 +2191,11 @@ function aimUpdate(dt) {
 function toggleView() { cfg.view = cfg.view === 'third' ? 'first' : 'third'; $('camView').value = cfg.view; cfgSave(); }
 
 // ---------- controller (standard gamepad mapping) ----------
-const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
+const PAD_XBOX = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'LS', 'RS', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'];
+const PAD_PS = ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'];
+const padName = i => (cfg.padLayout === 'xbox' ? PAD_XBOX : PAD_PS)[i] || `Button ${i}`;
+// the prompt shows whichever input you're using right now
+function useKey() { return isTouch ? 'USE' : clock - padT < 3 ? padName(cfg.pad.use) : keyName(cfg.keys.use); }
 const PAD_LABELS = { fire: 'Fire', ads: 'Aim', jump: 'Jump, drop, glider', use: 'Use, search, climb', reload: 'Reload', crouch: 'Crouch, slide', next: 'Next slot', prev: 'Previous slot', sprint: 'Sprint', view: 'First/third person', map: 'Big map', pause: 'Pause' };
 let padPrev = [], padT = -9, padRebind = null;
 function pollPad(dt) {
@@ -2020,10 +2246,10 @@ function lobbyScene(dt) {
   player.g.visible = show; glider.visible = false;
   if (!show) { if (partnerRig) partnerRig.g.visible = false; const a = clock * 0.04; camera.position.set(Math.sin(a) * 150, 70, Math.cos(a) * 150); camera.lookAt(0, 10, 0); return; }
   player.g.position.set(0, 0, 0); player.g.rotation.y = LOBBY_A + 0.3 + Math.sin(clock * 0.4) * 0.08; player.gun.visible = true;
-  player.hips.position.y = 0.95 + Math.sin(clock * 1.8) * 0.012; player.head.rotation.y = Math.sin(clock * 0.7) * 0.2;
+  player.hips.position.y = 0.95 + Math.sin(clock * 1.8) * 0.012; player.head.rotation.y = Math.sin(clock * 0.7) * 0.2; animRig(player, dt, 'lobby');
   if (cfg.mode === 'duo') {
     if (!partnerRig) { partnerRig = makeHuman(0x5a4a3a, 0x9cc5a1, 0xe8dcc4, true); scene.add(partnerRig.g); }
-    partnerRig.g.visible = true; partnerRig.g.position.copy(lobbyAt(-1.5, -1)); partnerRig.g.rotation.y = LOBBY_A + 0.5; partnerRig.hips.position.y = 0.95 + Math.sin(clock * 1.8 + 1) * 0.012;
+    partnerRig.g.visible = true; partnerRig.g.position.copy(lobbyAt(-1.5, -1)); partnerRig.g.rotation.y = LOBBY_A + 0.5; partnerRig.hips.position.y = 0.95 + Math.sin(clock * 1.8 + 1) * 0.012; animRig(partnerRig, dt, 'dance');
   } else if (partnerRig) partnerRig.g.visible = false;
   camera.position.copy(lobbyAt(-0.9 + Math.sin(clock * 0.15) * 0.15, 4.8)).setY(1.5); camera.lookAt(lobbyAt(-1.3, 0).setY(1.05));
   if (readyT > 0 && (readyT -= dt) <= 0) startRaid();
@@ -2079,8 +2305,31 @@ function cloudSave() {
 }
 if (!window.claude) cloudInit(); // the artifact preview can't reach Supabase; the hosted build can
 
+// ---------- squad panel and teammate markers ----------
+const TEAM_COLORS = ['#9cc5a1', '#7fb8ff', '#ffd36a', '#ff9ad6'];
+const mateEls = new Map(), tagEls = new Map();
+function updateSquad() {
+  $('myName').textContent = ($('pname').value || 'You').slice(0, 16);
+  const mates = enemies.filter(e => e.kind === 'bot' && e.team === ME.team);
+  mates.forEach((m, i) => {
+    let el = mateEls.get(m);
+    if (!el) { el = document.createElement('div'); el.className = 'mate'; el.innerHTML = '<div class="nm"><i class="dot"></i><b></b><span></span></div><div class="sh" style="height:4px;background:rgba(0,0,0,.5);margin-top:4px"><div style="height:100%;background:#7fb8ff"></div></div><div style="height:6px;background:rgba(0,0,0,.5);margin-top:2px"><div style="height:100%;background:var(--sage)"></div></div>'; el.querySelector('.dot').style.background = TEAM_COLORS[(i + 1) % 4]; el.querySelector('b').textContent = m.name; $('squad').append(el); mateEls.set(m, el); }
+    const [shB, hpB] = el.querySelectorAll('div > div'); el.classList.toggle('down', m.dead);
+    el.querySelector('span').textContent = m.dead ? 'Eliminated' : m.down ? 'Knocked' : `${Math.max(0, Math.ceil(m.hp))} · ${Math.ceil(m.sh)}`;
+    el.children[1].firstChild.style.width = `${m.sh}%`; el.children[2].firstChild.style.width = `${Math.max(0, m.hp)}%`;
+    // marker over their head, visible through walls
+    let tag = tagEls.get(m);
+    if (!tag) { tag = document.createElement('div'); tag.style.color = TEAM_COLORS[(i + 1) % 4]; tag.textContent = m.name; $('tags').append(tag); tagEls.set(m, tag); }
+    proj.set(m.pos.x, m.pos.y + 2.2, m.pos.z).project(camera);
+    const on = !m.dead && !m.hide && proj.z < 1 && Math.abs(proj.x) < 1.1 && Math.abs(proj.y) < 1.1;
+    tag.style.display = on ? 'block' : 'none';
+    if (on) { tag.style.left = `${(proj.x * 0.5 + 0.5) * innerWidth / cfg.hudScale}px`; tag.style.top = `${(-proj.y * 0.5 + 0.5) * innerHeight / cfg.hudScale}px`; }
+  });
+}
+function clearSquad() { $('squad').innerHTML = ''; $('tags').innerHTML = ''; mateEls.clear(); tagEls.clear(); }
+
 showMenuStats();
 applyCfg();
 renderer.setAnimationLoop(frame);
 build(Q[qName]);
-window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate };
+window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate, hurt, get replay() { return replay; } };

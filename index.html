@@ -66,10 +66,16 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
 #timer{font-size:30px;font-weight:700;letter-spacing:1px;text-shadow:0 2px 6px #000}
 #timer.low{color:var(--red)}
 #loot{font-size:15px;color:var(--accent);text-shadow:0 1px 4px #000}
-#bl{position:absolute;left:16px;bottom:16px;width:220px}
-#hpbar,#hpbar2{height:10px;background:rgba(0,0,0,.5);border-radius:5px;overflow:hidden;margin:4px 0 8px}
-#shfill{height:100%;width:0;background:linear-gradient(90deg,#2f7dff,#7fd0ff)}
-#hpfill{height:100%;width:100%;background:linear-gradient(90deg,#ff6a3d,#ffd36a)}
+#bl{position:absolute;left:16px;bottom:16px;width:240px}
+#bl .nm{display:flex;align-items:center;gap:8px;font-size:14px}#bl .nm span{margin-left:auto;color:var(--muted);font-size:12px}
+#bl .dot{width:10px;height:10px;border-radius:50%;background:var(--sage);flex:none}
+#squad .mate{margin-bottom:10px;opacity:.95}#squad .mate .nm{font-size:13px}
+#squad .mate.down{opacity:.45}
+#tags div{position:absolute;transform:translate(-50%,-100%);font:600 12px Inter,sans-serif;color:#fff;text-shadow:0 1px 3px #000;white-space:nowrap;text-align:center}
+#tags div::after{content:'';display:block;width:9px;height:9px;margin:2px auto 0;background:currentColor;transform:rotate(45deg)}
+#hpbar,#hpbar2{height:8px;background:rgba(0,0,0,.5);border-radius:2px;overflow:hidden;margin:3px 0 0}#hpbar{height:5px;margin-top:5px}
+#shfill{height:100%;width:0;background:#7fb8ff}
+#hpfill{height:100%;width:100%;background:var(--sage)}
 #br{position:absolute;right:16px;bottom:16px;text-align:right;text-shadow:0 2px 6px #000}
 #ammo{font-size:34px;font-weight:700;line-height:1}
 #ammo small{font-size:18px;color:#b8ad9f}
@@ -159,7 +165,8 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
   <div id="alt"></div>
   <canvas id="map" width="400" height="400" aria-label="Map"></canvas>
   <div id="prompt" class="hide"><span id="ptext">Hold E to search</span><div id="pbar"><div id="pfill"></div></div></div>
-  <div id="bl">Shield <span id="shv">0</span><div id="hpbar" class="sh"><div id="shfill"></div></div>Health <span id="hpv">100</span><div id="hpbar2"><div id="hpfill"></div></div></div>
+  <div id="bl"><div id="squad"></div><div class="me"><div class="nm"><i class="dot"></i><b id="myName">You</b><span><span id="hpv">100</span> · <span id="shv">0</span></span></div><div id="hpbar" class="sh"><div id="shfill"></div></div><div id="hpbar2"><div id="hpfill"></div></div></div></div>
+  <div id="tags"></div>
   <div id="br"><div id="held">Empty hands</div><div id="ammo">30 <small>/ 90</small></div><div id="kills">0 kills</div><div id="inv"></div></div>
   <div id="toasts"></div>
 </div>
@@ -226,6 +233,7 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
       <p class="hint">Click a key, then press the new one. Esc cancels.</p>
       <div id="binds"></div>
       <h2>Controller</h2>
+      <label>Button icons <select id="padLayout"><option value="ps">PlayStation</option><option value="xbox">Xbox</option></select></label>
       <p class="hint" id="padStatus">Plug in a controller and press any button. Click an action, then press the new button.</p>
       <div id="binds2"><div id="padBinds" class="binds"></div></div>
     </div>
