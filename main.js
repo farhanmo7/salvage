@@ -33,7 +33,7 @@ window.claude?.hot?.snapshot?.(() => save);
 const DEFAULT_KEYS = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', use: 'KeyE', reload: 'KeyR', map: 'KeyM', fire: 'KeyF', view: 'KeyV', crouch: 'KeyC' };
 const DEFAULT_CFG = { sens: 1, tsens: 1, invertY: false, fov: 72, master: 0.8, music: 0.35, sfxv: 0.9, hudScale: 1, quality: null, view: 'third', fpsCap: 0, mode: 'solo' };
 const DEFAULT_PAD = { fire: 7, ads: 6, jump: 0, use: 2, reload: 3, crouch: 1, next: 5, prev: 4, sprint: 10, view: 11, map: 8, pause: 9 };
-const DEFAULT_SKIN = { suit: '#3b4a5c', trim: '#c9b38f', visor: '#9cc5a1', gun: '#1a1816' };
+const DEFAULT_SKIN = { suit: '#4a5236', trim: '#2b2622', visor: '#c99a72', gun: '#1a1816' };
 function loadCfg() { let c = {}; try { c = JSON.parse(localStorage.getItem('salvage-hour-settings') || '{}'); } catch {} return { ...DEFAULT_CFG, ...c, keys: { ...DEFAULT_KEYS, ...c.keys }, pad: { ...DEFAULT_PAD, ...c.pad }, skin: { ...DEFAULT_SKIN, ...c.skin } }; }
 function cfgSave() { try { localStorage.setItem('salvage-hour-settings', JSON.stringify(cfg)); } catch {} }
 let cfg = loadCfg();
@@ -239,7 +239,7 @@ const hemi = new THREE.HemisphereLight(0x8fa6c8, 0x3a2a20, 0.35); scene.add(hemi
 const TOD = {
   day: { phi: 42, sky: [1.6, 0.9, 0.0015, 0.55], sun: [0xfff0dc, 4.2], fog: [0x8f9eab, 0.0018], exp: 0.36, env: 0.55, hemi: [0xa9c4e8, 0x4a4234, 0.5], night: 0 },
   sunset: { phi: 78, sky: [4, 2.2, 0.0025, 0.62], sun: [0xff9a66, 2.6], fog: [0x6b4a5e, 0.0032], exp: 0.62, env: 0.4, hemi: [0x9a7fb8, 0x3a2a20, 0.4], night: 0 },
-  night: { phi: 55, sky: [0.6, 0.15, 0.001, 0.5], sun: [0x9fb4ff, 0.55], fog: [0x0c1018, 0.003], exp: 0.75, env: 0.18, hemi: [0x34446a, 0x0c0a08, 0.3], night: 1 },
+  night: { phi: 55, sky: [0.6, 0.15, 0.001, 0.5], sun: [0xa8bcff, 1.1], fog: [0x1a2232, 0.0024], exp: 1.05, env: 0.38, hemi: [0x5a6e9a, 0x1c1812, 0.75], night: 1 },
 };
 let tod = TOD.sunset, lastSkyPhi = -1;
 function setTimeOfDay(name) {
@@ -700,17 +700,53 @@ let charBase = null; const charClips = {};
 async function loadCharacter() {
   if (charBase) return;
   try {
-    const g = await new GLTFLoader().loadAsync('models/character.glb');
+    const g = await new GLTFLoader().loadAsync('models/human.glb');
     for (const c of g.animations) charClips[c.name] = c;
+    g.scene.traverse(o => { // per-vertex mask from bone weights: x = head/neck (bare skin), y = hands (gloves)
+      if (!o.isSkinnedMesh || o.material.name !== 'MI_Superhero_Male') return;
+      const bones = o.skeleton.bones.map(b => /head|neck/i.test(b.name) ? 1 : /hand|thumb|index|middle|ring|pinky/i.test(b.name) ? 2 : 0);
+      const si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, mask = new Float32Array(si.count * 2);
+      for (let i = 0; i < si.count; i++) for (let k = 0; k < 4; k++) { const t = bones[si.getComponent(i, k)]; if (t) mask[i * 2 + t - 1] += sw.getComponent(i, k); }
+      o.geometry.setAttribute('skinMask', new THREE.BufferAttribute(mask, 2));
+    });
     const box = new THREE.Box3().setFromObject(g.scene); g.scene.scale.setScalar(1.8 / (box.max.y - box.min.y));
     charBase = g.scene;
   } catch (err) { console.warn('Character model missing, using block figures:', err.message); }
 }
+const SKIN_TONES = ['#f2d6c2', '#e0b896', '#c99a72', '#a87452', '#7e5338', '#5a3a26'];
+const HAIR = [0x2a1d14, 0x120c08, 0x4a3018, 0x6b4a26, 0x0a0806];
+// body shader: camo fabric everywhere except bare head/neck, dark gloves on the hands
+function suitShader(m, suit, glove, tone) {
+  const u = { uSuit: { value: new THREE.Color(suit) }, uGlove: { value: new THREE.Color(glove) }, uTone: { value: new THREE.Color(tone) } };
+  m.customProgramCacheKey = () => 'suit';
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = 'attribute vec2 skinMask;\nvarying vec2 vSkinMask;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinMask = skinMask;');
+    sh.fragmentShader = `uniform vec3 uSuit, uGlove, uTone;\nvarying vec2 vSkinMask;
+float h2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + 1.), f.x), f.y); }
+` + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+  float sk = smoothstep(.3, .7, vSkinMask.x), gl = smoothstep(.3, .7, vSkinMask.y);
+  vec2 cu = vMapUv * 16.;
+  float n = vn(cu) * .65 + vn(cu * 2.7 + 3.1) * .35;
+  vec3 camo = n < .45 ? uSuit : n < .62 ? uSuit * 1.45 + .02 : uSuit * .55;
+  float lum = dot(diffuseColor.rgb, vec3(.3, .59, .11));
+  camo *= clamp(lum * 1.7, .55, 1.15) * (.92 + .08 * vn(vMapUv * 700.));
+  diffuseColor.rgb = mix(mix(camo, uGlove, gl), diffuseColor.rgb * uTone, sk);`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+  roughnessFactor = mix(.88, roughnessFactor, smoothstep(.3, .7, vSkinMask.x));`);
+  };
+  return u;
+}
 function makeHuman(suit, trim, visorCol, armed) {
   if (charBase) {
     const g = new THREE.Group(), m = SkeletonUtils.clone(charBase); g.add(m);
+    const tone = SKIN_TONES.includes(visorCol) ? visorCol : SKIN_TONES[Math.floor(Math.random() * SKIN_TONES.length)];
     let main = null;
-    m.traverse(o => { if (!o.isMesh) return; o.castShadow = true; o.frustumCulled = false; o.material = o.material.clone(); if (o.material.name === 'M_Joints') o.material.color.set(trim); else { o.material.color.set(suit); o.material.emissive.set(0xff3020); o.material.emissiveIntensity = 0; main = o.material; } o.material.roughness = 0.55; });
+    m.traverse(o => {
+      if (!o.isMesh) return; o.castShadow = true; o.frustumCulled = false; o.material = o.material.clone();
+      if (o.material.name === 'MI_Superhero_Male') { main = o.material; suitShader(main, suit, trim, tone); main.emissive.set(0xff3020); main.emissiveIntensity = 0; }
+      else if (o.material.name === 'MI_Hair_1') o.material.color.set(HAIR[Math.floor(Math.random() * HAIR.length)]).multiplyScalar(4);
+    });
     const stub = () => new THREE.Object3D(), mixer = new THREE.AnimationMixer(m);
     const visor = { set emissiveIntensity(v) { if (main) main.emissiveIntensity = v > 6 ? 0.5 : 0; }, get emissiveIntensity() { return 0; } }; // hit flash
     let gun = null;
@@ -736,13 +772,13 @@ function makeHuman(suit, trim, visorCol, armed) {
 
 function animRig(r, dt, mode, speed = 0) { // picks and blends the right animation for what the character is doing
   if (!r.mixer || (r.g.parent && r.g.getWorldPosition(tmpV2).distanceTo(camera.position) > 160)) return;
-  const clip = mode === 'dead' ? 'Death01' : mode === 'air' ? 'Jump_Loop' : mode === 'dance' ? 'Dance_Loop' : mode === 'lobby' ? 'Idle_Loop' : mode === 'crouch' ? (speed > 0.3 ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop') : speed > 6.5 ? 'Sprint_Loop' : speed > 2.8 ? 'Jog_Fwd_Loop' : speed > 0.3 ? 'Walk_Loop' : 'Pistol_Idle_Loop';
+  const clip = mode === 'revive' ? 'Fixing_Kneeling' : mode === 'downed' ? (speed > 0.3 ? 'Crouch_Fwd_Loop' : 'Sitting_Idle_Loop') : mode === 'aim' && speed <= 0.3 ? 'Pistol_Aim_Neutral' : mode === 'dead' ? 'Death01' : mode === 'air' ? 'Jump_Loop' : mode === 'dance' ? 'Dance_Loop' : mode === 'lobby' ? 'Idle_Loop' : mode === 'crouch' ? (speed > 0.3 ? 'Crouch_Fwd_Loop' : 'Crouch_Idle_Loop') : speed > 6.5 ? 'Sprint_Loop' : speed > 2.8 ? 'Jog_Fwd_Loop' : speed > 0.3 ? 'Walk_Loop' : 'Pistol_Idle_Loop';
   if (r.cur !== clip && charClips[clip]) {
     const a = r.mixer.clipAction(charClips[clip]);
     if (clip === 'Death01') { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
-    a.reset().fadeIn(0.18).play(); r.actions[r.cur]?.fadeOut(0.18); r.actions[clip] = a; r.cur = clip;
+    a.reset().fadeIn(0.28).play(); r.actions[r.cur]?.fadeOut(0.28); r.actions[clip] = a; r.cur = clip;
   }
-  const a = r.actions[clip]; if (a) a.timeScale = clip === 'Jog_Fwd_Loop' ? clamp(speed / 4.5, 0.7, 1.4) : clip === 'Walk_Loop' ? clamp(speed / 1.8, 0.6, 1.5) : 1;
+  const a = r.actions[clip]; if (a) a.timeScale = clip === 'Jog_Fwd_Loop' ? clamp(speed / 4.5, 0.7, 1.4) : clip === 'Walk_Loop' ? clamp(speed / 1.8, 0.6, 1.5) : clip === 'Sprint_Loop' ? clamp(speed / 7, 0.8, 1.25) : clip === 'Crouch_Fwd_Loop' ? clamp(speed / 2.4, 0.5, 1.3) : 1; // feet match ground speed
   r.mixer.update(dt);
 }
 // glider canopy for the descent
@@ -1064,9 +1100,9 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   lobbySkill = 0.2 + Math.random() * 0.25; // some lobbies are tougher than others
   net.host = nm ? nm.host : 0;
   const nBots = nm ? (nm.host === net.id ? nm.bots || 0 : 0) : 29;
-  for (let i = 0; i < nBots; i++) { const b = makeBot(i); b.team = nm ? 1000 + i : cfg.mode === 'duo' ? (i === 0 ? 0 : 1 + Math.floor((i - 1) / 2)) : i + 1; if (b.team === 0) { b.name = 'Partner'; b.skill = 0.55; } enemies.push(b); }
+  for (let i = 0; i < nBots; i++) { const b = makeBot(i); const N = teamSize(); b.team = nm ? 1000 + i : i < N - 1 ? 0 : 1 + Math.floor((i - (N - 1)) / N); if (b.team === 0) { if (N === 2) b.name = 'Partner'; b.skill = 0.55; } enemies.push(b); }
   carrier.position.copy(flight.a); carrier.rotation.set(0, Math.atan2(flight.dir.x, flight.dir.z), 0); carrier.visible = true;
-  inv.fill(null); inv[0] = { kind: 'weapon', id: 'pistol', t: 0, mag: 8 }; sel = 0; equip();
+  inv.fill(null); sel = 0; equip();
   Object.assign(P, { down: false, out: false, bleed: 0, killer: null, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, vy: 0, kick: 0, climb: null, yaw: Math.atan2(-flight.dir.x, -flight.dir.z), pitch: -0.3 });
   P.vel.set(0, 0, 0);
   raidT = RAID; carried = []; kills = 0; searchT = exT = dmg = 0;
@@ -1086,7 +1122,7 @@ function endRaid(how) {
   const value = carried.reduce((s, l) => s + (l.v || 0), 0) + kills * 50 + Math.max(0, 31 - place) * 10 + (won ? 500 : 0);
   save.stash += value; save.best = Math.max(save.best, value); save.games = (save.games || 0) + 1; save.kills = (save.kills || 0) + kills; if (won) save.wins = (save.wins || 0) + 1; store.set(save); cloudSave();
   if (net.on) { net.on = false; net.was = true; const ws = net.ws; net.ws = null; ws?.close(); }
-  $('rTitle').textContent = won ? '#1 · Last team standing' : `#${place} of ${cfg.mode === 'duo' ? 15 : 30}`;
+  $('rTitle').textContent = won ? '#1 · Last team standing' : `#${place} of ${Math.ceil(30 / teamSize())}`;
   $('rTitle').style.color = won ? 'var(--sage)' : 'var(--ink)';
   $('rSub').textContent = won ? `You won with ${kills} kill${kills === 1 ? '' : 's'}.` : how === 'quit' ? 'You left the match.' : `${lastHit ? `Eliminated by ${lastHit}` : 'Eliminated'}. ${kills} kill${kills === 1 ? '' : 's'}.`;
   $('rLoot').innerHTML = '';
@@ -1112,7 +1148,8 @@ const locked = () => document.pointerLockElement === renderer.domElement;
 const active = () => state === 'plane' || state === 'fall' || state === 'glide' || state === 'play';
 let lockedOnce = false;
 document.addEventListener('pointerlockchange', () => {
-  if (locked()) { lockedOnce = true; paused = false; $('pause').classList.add('hide'); }
+  if (locked() && !$('settings').classList.contains('hide')) document.exitPointerLock();
+  else if (locked()) { lockedOnce = true; paused = false; $('pause').classList.add('hide'); }
   else if (lockedOnce && active()) { paused = true; $('pause').classList.remove('hide'); }
 });
 const ARROWS = { ArrowUp: 'forward', ArrowDown: 'back', ArrowLeft: 'left', ArrowRight: 'right' }, MOVE = { forward: 'f', back: 'b', left: 'l', right: 'r' };
@@ -1122,6 +1159,8 @@ addEventListener('keydown', e => {
   if (MOVE[a]) input[MOVE[a]] = 1;
   if (a === 'sprint') input.sprint = true;
   if (a === 'use') { if (!e.repeat) input.useEdge = true; input.use = true; }
+  if (e.code === 'Escape' && !$('settings').classList.contains('hide')) { $('closeSettings').click(); return; }
+  if (e.code === 'Escape' && active() && locked()) { document.exitPointerLock(); return; } // with keyboard lock in full screen, Esc reaches the page
   if (e.code === 'Escape' && active() && paused && !isTouch) { paused = false; $('pause').classList.add('hide'); lockPointer(); }
   else if (e.code === 'Escape' && active() && !locked()) { paused = true; $('pause').classList.remove('hide'); }
   if (a === 'crouch') input.crouch = true;
@@ -1143,8 +1182,9 @@ addEventListener('keyup', e => {
 });
 addEventListener('blur', () => { for (const k of ['f', 'b', 'l', 'r']) input[k] = 0; input.fire = input.use = input.sprint = false; });
 function look(dx, dy, s) { P.swayX = clamp((P.swayX || 0) + dx * 0.0004, -0.04, 0.04); P.swayY = clamp((P.swayY || 0) + dy * 0.0004, -0.04, 0.04); P.yaw -= dx * s; P.pitch = clamp(P.pitch - dy * s * (cfg.invertY ? -1 : 1), -1.45, 1.45); }
+const menuOpen = () => paused || !$('settings').classList.contains('hide');
 renderer.domElement.addEventListener('mousedown', e => {
-  if (isTouch || !active()) return;
+  if (isTouch || !active() || menuOpen()) return;
   if (!locked()) lockPointer();
   if (e.button === 0) { input.fire = true; input.fireEdge = true; }
   if (e.button === 2) mouseAds = input.ads = true;
@@ -1188,7 +1228,7 @@ const fsEl = document.documentElement, canFs = !!(fsEl.requestFullscreen || fsEl
 function toggleFullscreen() {
   try {
     if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document)?.catch?.(() => {});
-    else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl)?.then?.(() => { if (active()) lockPointer(); }, () => {});
+    else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl)?.then?.(() => { navigator.keyboard?.lock?.(['Escape']).catch(() => {}); if (active()) lockPointer(); }, () => {}); // keyboard lock: a tap of Esc pauses, holding it leaves full screen
   } catch {}
 }
 for (const id of ['fsMenu', 'fsHud']) { $(id).addEventListener('click', toggleFullscreen); if (!canFs) $(id).remove(); }
@@ -1383,7 +1423,9 @@ function hurt(n, by, src) {
   if (P.hp <= 0) { P.hp = 0; teamUp(ME.team, ME) ? knockPlayer() : playerOut(); }
 }
 // ---------- duos: knocked players bleed out unless a teammate revives them; a team wipe finishes everyone ----------
-const canKnock = () => cfg.mode === 'duo' && !net.on;
+const MODES = { solo: [1, 'Solo'], duo: [2, 'Duos'], trio: [3, 'Trios'], squad: [4, 'Squads'] };
+const teamSize = () => net.on ? 1 : (MODES[cfg.mode] || MODES.solo)[0];
+const canKnock = () => teamSize() > 1;
 function teamUp(team, skip) { // is anyone on this team still standing?
   if (!canKnock()) return false;
   if (team === ME.team && skip !== ME && state === 'play' && !P.out && !P.down) return true;
@@ -1428,7 +1470,7 @@ function replayStep(dt) {
   const i = Math.min(R.frames.length - 1, Math.floor(R.t / 0.05)), f = R.frames[i], prev = R.frames[Math.max(0, i - 1)];
   R.i = i;
   player.g.visible = true; player.g.position.set(f.x, f.y, f.z); player.g.rotation.y = f.yaw + Math.PI;
-  animRig(player, dt, f.down ? 'crouch' : 'move', Math.hypot(f.x - prev.x, f.z - prev.z) / 0.05);
+  animRig(player, dt, f.down ? 'downed' : 'move', Math.hypot(f.x - prev.x, f.z - prev.z) / 0.05);
   let k = null;
   for (const [e, x, y, z, yaw, down] of f.b) {
     const p = prev.b.find(q => q[0] === e), sp = p ? Math.hypot(x - p[1], z - p[3]) / 0.05 : 0;
@@ -1514,7 +1556,7 @@ function updateCamera(dt) {
       camera.getWorldDirection(fwdV); camera.position.addScaledVector(fwdV, -3.2).add(tmpV.set(-fwdV.z, 0, fwdV.x).normalize().multiplyScalar(0.75)); camera.position.y += 0.15;
       player.g.position.copy(P.pos); player.g.rotation.y = P.yaw + Math.PI;
       const sw = Math.sin(P.bob) * 0.6 * Math.min(1, P.vel.length() / 3); player.legL.rotation.x = sw; player.legR.rotation.x = -sw;
-      animRig(player, dt, P.down || P.crouch || P.slide > 0 ? 'crouch' : 'move', P.vel.length());
+      animRig(player, dt, P.reviving ? 'revive' : P.down ? 'downed' : P.crouch || P.slide > 0 ? 'crouch' : 'move', P.vel.length());
     }
     P.kick = Math.max(0, P.kick - dt * 10);
     const a = P.ads || 0;
@@ -1712,7 +1754,7 @@ function updateWorld(dt) {
   if (P.out && !enemies.some(b => b.kind === 'bot' && b.team === ME.team && !b.dead)) return endRaid('kia');
   if (replay) return;
   const dm = !P.down && !P.out && canKnock() ? enemies.find(b => b.kind === 'bot' && b.down && !b.dead && b.team === ME.team && b.pos.distanceTo(P.pos) < 2.3) : null;
-  input.useEdge = false;
+  const useE = input.useEdge; input.useEdge = false;
   let near = null, nd = 2.3;
   for (const l of loots) {
     if (l.done) continue;
@@ -1725,16 +1767,18 @@ function updateWorld(dt) {
   if (dm) {
     $('prompt').classList.remove('hide'); $('ptext').textContent = `Hold ${useKey()} to revive ${dm.name}`;
     if (input.use) { searchT += dt; if (searchT >= 5) { revive(dm); searchT = 0; } } else searchT = 0;
+    P.reviving = input.use && searchT > 0; if (P.reviving) P.vel.multiplyScalar(0.5);
     $('pfill').style.width = `${(searchT / 5) * 100}%`;
   } else if ((near || lad) && state === 'play' && !P.climb && !P.down && !P.out) {
     $('prompt').classList.remove('hide');
     const k = useKey();
     $('ptext').textContent = lad ? `Hold ${k} to climb` : near.crate ? `Hold ${k} to open chest` : `Press ${k}: ${!inv.includes(null) && (near.item.kind === 'weapon' || near.item.kind === 'heal') ? 'swap for' : 'pick up'} ${itemName(near.item)}`;
     const need = lad ? 0.2 : near.hold;
-    if (!lad && !near.crate) { if (input.useEdge) takeLoot(near); searchT = 0; }
+    if (!lad && !near.crate) { if (useE) takeLoot(near); searchT = 0; }
     else if (input.use) { searchT += dt; if (searchT >= need) { if (lad) P.climb = lad; else takeLoot(near); searchT = 0; } } else searchT = 0;
     $('pfill').style.width = `${(searchT / need) * 100}%`;
   } else { $('prompt').classList.add('hide'); searchT = 0; }
+  if (!dm) P.reviving = false;
 
   if (state === 'play' && !net.on && !enemies.some(b => b.kind === 'bot' && !b.dead && b.team !== ME.team)) return endRaid('victory');
   raidT -= dt; if (raidT <= 0) return endRaid('mia');
@@ -1756,7 +1800,7 @@ const proj = new V3();
 function updateHud() {
   const m = Math.floor(Math.max(0, raidT) / 60), s = Math.floor(Math.max(0, raidT) % 60);
   setText('timer', `${m}:${String(s).padStart(2, '0')}`); $('timer').classList.toggle('low', raidT < 60);
-  setText('loot', `${cfg.mode === 'duo' ? 'Duos' : 'Solo'} · ${carried.reduce((a, l) => a + l.v, 0)} cr in valuables`);
+  setText('loot', `${(MODES[cfg.mode] || MODES.solo)[1]} · ${carried.reduce((a, l) => a + l.v, 0)} cr in valuables`);
   setText('hpv', String(Math.ceil(P.hp))); $('hpfill').style.width = `${P.down ? P.bleed : P.hp}%`; $('hpfill').style.background = P.down ? 'var(--red)' : '';
   setText('shv', String(Math.ceil(P.sh))); $('shfill').style.width = `${P.sh}%`;
   const cur = inv[sel];
@@ -1829,7 +1873,7 @@ const ME = { me: true, name: 'You', team: 0, pos: P.pos, get dead() { return sta
 const bA = new V3(), bB = new V3(), bC = new V3();
 const dps = w => w ? WEAPONS[w.id].dmg * weaponMul(w.t) * WEAPONS[w.id].pellets / WEAPONS[w.id].rate : 0;
 function makeBot(i) {
-  const rig = makeHuman(new THREE.Color().setHSL(Math.random(), 0.25, 0.28), 0x55606a, new THREE.Color().setHSL(Math.random(), 0.9, 0.55), true);
+  const rig = makeHuman(SWATCH.suit[Math.floor(Math.random() * 7)], 0x2b2622, null, true);
   const e = makeWarden(flight.a, rig, 'bot');
   rig.gun.visible = false; e.g.visible = false; e.glider = makeGlider(); e.glider.visible = false; e.g.add(e.glider);
   // land near a loot spot the flight passes within reach of, and jump when the aircraft is closest to it
@@ -1845,7 +1889,7 @@ function updateBot(e, dt) {
   const rig = e.rig;
   if (e.mode === 'plane') {
     if (e.team === ME.team ? state === 'plane' : flight.t < e.jumpAt) return; // your partner jumps with you
-    if (e.team === ME.team) e.landAt.copy(P.pos).add(new V3(4, 0, 3)).setY(0);
+    if (e.team === ME.team) e.landAt.copy(P.pos).add(new V3(4 - e.i * 3, 0, 3 + e.i * 2)).setY(0);
     e.mode = 'air'; e.hide = false; e.g.visible = true;
     e.pos.copy(carrier.position).y -= 3; e.vel.copy(flight.dir).multiplyScalar(12); e.vy = -2;
     return;
@@ -1857,7 +1901,7 @@ function updateBot(e, dt) {
     let sp = 0;
     if (m) { const dir = bA.subVectors(m.pos, e.pos).setY(0), len = dir.length(); if (len > 1.5) { e.pos.addScaledVector(dir.divideScalar(len), 1.2 * dt); e.yaw = Math.atan2(dir.x, dir.z); sp = 1.2; } }
     collide(e.pos, 0.4, e.pos.y, 1.8); e.pos.y = groundAt(e.pos.x, e.pos.z, e.pos.y + 0.1);
-    e.g.position.copy(e.pos); e.g.rotation.y = e.yaw; animRig(rig, dt, 'crouch', sp); return;
+    e.g.position.copy(e.pos); e.g.rotation.y = e.yaw; animRig(rig, dt, 'downed', sp); return;
   }
   e.flash = Math.max(0, e.flash - dt); rig.visor.emissiveIntensity = e.flash > 0 ? 20 : 5;
   if ((e.thinkT -= dt) <= 0) { e.thinkT = 0.3 + Math.random() * 0.15; botThink(e); }
@@ -1875,7 +1919,7 @@ function updateBot(e, dt) {
     else if (e.vis && e.react <= 0 && clock >= e.nextShot) botShoot(e, f, d, def);
   } else if (e.healT > 0) { if ((e.healT -= dt) <= 0) botHeal(e); }
   else if ((e.dm = downMate(e)) && e.dm.pos.distanceTo(e.pos) < 60) { // go pick up a knocked teammate
-    if (e.dm.pos.distanceTo(e.pos) > 1.6) goal = e.dm.pos; else if ((e.reviveT = (e.reviveT || 0) + dt) >= 5) { revive(e.dm); e.reviveT = 0; }
+    if (e.dm.pos.distanceTo(e.pos) > 1.6) { goal = e.dm.pos; e.reviving = false; } else { e.reviving = true; e.yaw = Math.atan2(e.dm.pos.x - e.pos.x, e.dm.pos.z - e.pos.z); if ((e.reviveT = (e.reviveT || 0) + dt) >= 5) { revive(e.dm); e.reviveT = 0; e.reviving = false; } }
   }
   else goal = e.via && e.pos.distanceTo(e.via) > 1.5 ? e.via : e.goal;
   if (!f) speed = e.goalLoot || e.team === ME.team ? 5.6 : 4.4; // run between spots
@@ -1894,11 +1938,13 @@ function updateBot(e, dt) {
     }
     e.stuckT = 0; e.stuckPos.copy(e.pos);
   }
-  e.g.position.copy(e.pos); e.g.rotation.y = e.yaw;
+  if (!e.dm) e.reviving = false;
+  e.g.position.copy(e.pos); e.g.rotation.y = turnTo(e.g.rotation.y, e.yaw, dt * 10); // turn smoothly instead of snapping
   e.walk += dt * moving * 3; const sw = Math.sin(e.walk) * 0.6 * Math.min(1, moving / 2);
   rig.legL.rotation.x = sw; rig.legR.rotation.x = -sw;
-  animRig(rig, dt, 'move', moving);
+  animRig(rig, dt, e.reviving ? 'revive' : f ? 'aim' : 'move', moving);
 }
+function turnTo(a, b, k) { const d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + d * Math.min(1, k); }
 function botAir(e, dt) {
   const rig = e.rig, to = bA.subVectors(e.landAt, e.pos).setY(0), dist = to.length(), gl = e.glider.visible;
   to.normalize().multiplyScalar(gl ? clamp(dist / 3, 0, 18) : clamp(dist / 4, 4, 26));
@@ -2195,18 +2241,22 @@ const PAD_XBOX = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'View', 'Menu', 'L
 const PAD_PS = ['✕', '○', '□', '△', 'L1', 'R1', 'L2', 'R2', 'Create', 'Options', 'L3', 'R3', 'D-pad ↑', 'D-pad ↓', 'D-pad ←', 'D-pad →'];
 const padName = i => (cfg.padLayout === 'xbox' ? PAD_XBOX : PAD_PS)[i] || `Button ${i}`;
 // the prompt shows whichever input you're using right now
-function useKey() { return isTouch ? 'USE' : clock - padT < 3 ? padName(cfg.pad.use) : keyName(cfg.keys.use); }
+function useKey() { return isTouch ? 'USE' : padOn ? padName(cfg.pad.use) : keyName(cfg.keys.use); }
 const PAD_LABELS = { fire: 'Fire', ads: 'Aim', jump: 'Jump, drop, glider', use: 'Use, search, climb', reload: 'Reload', crouch: 'Crouch, slide', next: 'Next slot', prev: 'Previous slot', sprint: 'Sprint', view: 'First/third person', map: 'Big map', pause: 'Pause' };
-let padPrev = [], padT = -9, padRebind = null;
+let padPrev = [], padOn = false, padBase = null, padRebind = null;
+// the last thing you touched wins: keyboard/mouse switches prompts back from the controller
+for (const ev of ['keydown', 'mousedown']) addEventListener(ev, () => { padOn = false; }, true);
+addEventListener('mousemove', e => { if (Math.abs(e.movementX) + Math.abs(e.movementY) > 4) padOn = false; }, true);
 function pollPad(dt) {
   const gp = [...(navigator.getGamepads?.() || [])].find(Boolean); if (!gp) return;
   const pr = i => !!(gp.buttons[i]?.pressed || gp.buttons[i]?.value > 0.5), K = cfg.pad;
   const now = gp.buttons.map((_, i) => pr(i));
   if (padRebind) { const i = now.findIndex((v, j) => v && !padPrev[j]); if (i >= 0) { for (const a in K) if (K[a] === i) K[a] = K[padRebind]; K[padRebind] = i; padRebind = null; applyCfg(); } padPrev = now; return; }
   const edge = a => now[K[a]] && !padPrev[K[a]], dz = v => Math.abs(v) < 0.15 ? 0 : v;
-  if (now.some(Boolean) || gp.axes.some(v => Math.abs(v) > 0.3)) padT = clock;
+  if (!padBase || padBase.length !== gp.axes.length) padBase = [...gp.axes]; // resting axes: some devices idle at ±1
+  if (now.some((v, i) => v && !padPrev[i]) || gp.axes.some((v, i) => Math.abs(v - padBase[i]) > 0.5)) padOn = true;
   if (state === 'menu' && edge('pause') && !$('menu').classList.contains('hide')) startRaid();
-  if (clock - padT < 3 && active()) { // the pad is in use: it drives the input
+  if (padOn && active()) { // the pad is in use: it drives the input
     if (edge('pause')) { paused = !paused; $('pause').classList.toggle('hide', !paused); }
     if (!paused) {
       input.jx = dz(gp.axes[0]); input.jy = dz(gp.axes[1]);
@@ -2231,34 +2281,36 @@ function botsPacket() {
 function botPuppets(list) {
   for (const [i, x, y, z, yaw, st, hp, sh] of list) {
     let r = net.puppets.get(i);
-    if (!r) { r = makeWarden(new V3(x, y, z), makeHuman(new THREE.Color().setHSL(i * 0.137 % 1, 0.25, 0.28), 0x55606a, new THREE.Color().setHSL(i * 0.29 % 1, 0.9, 0.55), true), 'remote'); Object.assign(r, { i, isBot: true, name: BOT_NAMES[i % BOT_NAMES.length], to: new V3(x, y, z), glider: makeGlider() }); r.g.add(r.glider); enemies.push(r); net.puppets.set(i, r); }
+    if (!r) { r = makeWarden(new V3(x, y, z), makeHuman(SWATCH.suit[i % 7], 0x2b2622, SKIN_TONES[i % 6], true), 'remote'); Object.assign(r, { i, isBot: true, name: BOT_NAMES[i % BOT_NAMES.length], to: new V3(x, y, z), glider: makeGlider() }); r.g.add(r.glider); enemies.push(r); net.puppets.set(i, r); }
     r.to.set(x, y, z); r.yawTo = yaw - Math.PI; r.st = st; r.hp = hp; r.sh = sh; r.hide = st === 0; r.g.visible = !r.hide;
     if (st === 4 && !r.dead) { r.dead = true; r.rig.visor.emissiveIntensity = 0; }
   }
 }
 
 // ---------- lobby: you (and your partner) in the street, a locker for colours, ready up ----------
-let partnerRig = null, readyT = 0;
+let readyT = 0; const mateRigs = [];
+const partnerRig = { g: { set visible(v) { for (const r of mateRigs) r.g.visible = v; } } };
 const LOBBY_A = -2.53, lobbyAt = (x, z) => new V3(x * Math.cos(LOBBY_A) + z * Math.sin(LOBBY_A), 0, -x * Math.sin(LOBBY_A) + z * Math.cos(LOBBY_A)); // camera looks away from the sun
 function resetPose(r) { r.hips.rotation.set(0, 0, 0); r.hips.position.y = 0.95; r.armR.rotation.set(-1.25, 0, 0); r.armL.rotation.set(-1.35, 0, 0.45); r.legL.rotation.x = r.legR.rotation.x = 0; }
 function lobbyScene(dt) {
   const show = state === 'menu' && !$('menu').classList.contains('hide');
   player.g.visible = show; glider.visible = false;
-  if (!show) { if (partnerRig) partnerRig.g.visible = false; const a = clock * 0.04; camera.position.set(Math.sin(a) * 150, 70, Math.cos(a) * 150); camera.lookAt(0, 10, 0); return; }
+  if (!show) { partnerRig.g.visible = false; const a = clock * 0.04; camera.position.set(Math.sin(a) * 150, 70, Math.cos(a) * 150); camera.lookAt(0, 10, 0); return; }
   player.g.position.set(0, 0, 0); player.g.rotation.y = LOBBY_A + 0.3 + Math.sin(clock * 0.4) * 0.08; player.gun.visible = true;
   player.hips.position.y = 0.95 + Math.sin(clock * 1.8) * 0.012; player.head.rotation.y = Math.sin(clock * 0.7) * 0.2; animRig(player, dt, 'lobby');
-  if (cfg.mode === 'duo') {
-    if (!partnerRig) { partnerRig = makeHuman(0x5a4a3a, 0x9cc5a1, 0xe8dcc4, true); scene.add(partnerRig.g); }
-    partnerRig.g.visible = true; partnerRig.g.position.copy(lobbyAt(-1.5, -1)); partnerRig.g.rotation.y = LOBBY_A + 0.5; partnerRig.hips.position.y = 0.95 + Math.sin(clock * 1.8 + 1) * 0.012; animRig(partnerRig, dt, 'dance');
-  } else if (partnerRig) partnerRig.g.visible = false;
+  while (mateRigs.length < 3) { const r = makeHuman(SWATCH.suit[mateRigs.length + 1], 0x2b2622, null, true); scene.add(r.g); mateRigs.push(r); }
+  mateRigs.forEach((r, i) => { // your squad stands beside you
+    r.g.visible = i < teamSize() - 1; if (!r.g.visible) return;
+    r.g.position.copy(lobbyAt([-1.5, 1.6, -2.8][i], [-1, -1.2, -2.2][i])); r.g.rotation.y = LOBBY_A + [0.5, -0.5, 0.3][i]; animRig(r, dt, i === 0 ? 'dance' : 'lobby');
+  });
   camera.position.copy(lobbyAt(-0.9 + Math.sin(clock * 0.15) * 0.15, 4.8)).setY(1.5); camera.lookAt(lobbyAt(-1.3, 0).setY(1.05));
   if (readyT > 0 && (readyT -= dt) <= 0) startRaid();
 }
 function rebuildPlayer() {
   scene.remove(player.g); player = makeHuman(cfg.skin.suit, cfg.skin.trim, cfg.skin.visor, true); player.g.add(glider); scene.add(player.g);
 }
-const SWATCH = { suit: ['#3b4a5c', '#4a3a2c', '#2f3b2c', '#5c3b3b', '#2b2b30', '#6b5a43', '#3c5a5a', '#e8dcc4'], trim: ['#c9b38f', '#9cc5a1', '#7fa8c9', '#c97f6b', '#8a7bb8', '#d9cf7a', '#e8dcc4', '#2b2622'], visor: ['#9cc5a1', '#66e0ff', '#ff6a5a', '#ffd36a', '#c48aff', '#ffffff', '#7affc8', '#ff9ad6'], gun: ['#1a1816', '#5b4a3a', '#c9b38f', '#3c4a3a', '#7a2f2f', '#2f3f5c', '#d8d2c6', '#6b5a8a'] };
-const SWATCH_NAMES = { suit: 'Suit', trim: 'Armour', visor: 'Visor', gun: 'Weapon finish' };
+const SWATCH = { suit: ['#4a5236', '#5e5440', '#3e4a52', '#6a5a3c', '#2d2d2d', '#4f4636', '#56604a', '#8a8070'], trim: ['#2b2622', '#3a3a3a', '#4a3a2a', '#3e4632', '#6b5a43', '#1a1a1a', '#5a4a3a', '#8a7a62'], visor: SKIN_TONES, gun: ['#1a1816', '#5b4a3a', '#c9b38f', '#3c4a3a', '#7a2f2f', '#2f3f5c', '#d8d2c6', '#6b5a8a'] };
+const SWATCH_NAMES = { suit: 'Camo', trim: 'Gloves', visor: 'Skin tone', gun: 'Weapon finish' };
 function renderLocker() {
   const L = $('locker'); L.innerHTML = '';
   for (const k in SWATCH) {
@@ -2271,7 +2323,7 @@ function renderLocker() {
 function renderModes() {
   for (const b of document.querySelectorAll('#modeSeg button')) b.classList.toggle('on', b.dataset.mode === cfg.mode);
   for (const b of document.querySelectorAll('#netSeg button')) b.classList.toggle('on', b.dataset.net === (cfg.online ? 'online' : 'bots'));
-  $('modeHint').textContent = cfg.online ? 'Online matches are solo for now. Empty places are filled with bots after a minute.' : cfg.mode === 'duo' ? '15 teams of two. Your partner drops with you, follows you and fights beside you.' : '30 players, every one for themselves. Last one standing wins.';
+  $('modeHint').textContent = cfg.online ? 'Online matches are solo for now. Empty places are filled with bots after a minute.' : teamSize() > 1 ? `${Math.ceil(30 / teamSize())} teams of ${teamSize()}. Your squad drops with you and fights beside you. Knocked players can be revived.` : '30 players, every one for themselves. Last one standing wins.';
 }
 document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => { cfg.mode = b.dataset.mode; cfgSave(); renderModes(); }));
 document.querySelectorAll('#netSeg button').forEach(b => b.addEventListener('click', () => { cfg.online = b.dataset.net === 'online'; cfgSave(); renderModes(); }));
