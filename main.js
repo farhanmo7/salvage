@@ -885,7 +885,7 @@ mapC.addEventListener('click', toggleMap);
 
 // ---------- game state ----------
 const RAID = 600; // fail-safe; the zone ends the match well before this
-const P = { pos: new V3(), vel: new V3(), vy: 0, yaw: 0, pitch: 0, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, nextShot: 0, kick: 0, bob: 0, ground: true, climb: null, airT: 0 };
+const P = { pos: new V3(), vel: new V3(), vy: 0, yaw: 0, pitch: 0, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, nextShot: 0, kick: 0, bob: 0, ground: true, climb: null, airT: 0, sprintK: 0, eye: 1.65, dip: 0, slide: 0, swayX: 0, swayY: 0, ads: 0, pick: 0 };
 let state = 'menu', clock = 0, raidT = RAID, carried = [], kills = 0, searchT = 0, exT = 0, dmg = 0, shake = 0, paused = false;
 let built = '', levelBoxes = 0, carrier, player, glider;
 const flight = { a: new V3(), b: new V3(), dir: new V3(), t: 0, len: 0 };
@@ -1877,7 +1877,7 @@ function applyCfg() {
     btn.addEventListener('click', () => { padRebind = k; btn.textContent = 'Press a button'; btn.classList.add('wait'); });
     pb.append(s, btn);
   }
-  $('view').value = cfg.view; $('fpsCap').value = String(cfg.fpsCap);
+  $('camView').value = cfg.view; $('fpsCap').value = String(cfg.fpsCap);
   const K = cfg.keys;
   if (!isTouch) $('keys').textContent = `${[K.forward, K.left, K.back, K.right].map(keyName).join(' ')} move · Mouse aims, click fires · ${keyName(K.jump)} jumps, drops and opens the glider · ${keyName(K.use)} search or climb · ${keyName(K.reload)} reload · 1–5 or wheel switch slots · Right mouse aims · ${keyName(K.view)} first/third person · ${keyName(K.map)} map`;
   cfgSave();
@@ -1888,7 +1888,7 @@ addEventListener('keydown', e => { // capture: a key pressed while rebinding nev
   rebinding = null; applyCfg();
 }, true);
 for (const k in RANGES) $(k).addEventListener('input', () => { cfg[k] = +$(k).value; applyCfg(); });
-$('view').addEventListener('change', () => { cfg.view = $('view').value; cfgSave(); });
+$('camView').addEventListener('change', () => { cfg.view = $('camView').value; cfgSave(); });
 $('fpsCap').addEventListener('change', () => { cfg.fpsCap = +$('fpsCap').value; cfgSave(); });
 $('winMode').addEventListener('change', () => { const fs = !!(document.fullscreenElement || document.webkitFullscreenElement); if (($('winMode').value === 'full') !== fs) toggleFullscreen(); });
 document.addEventListener('fullscreenchange', () => { $('winMode').value = document.fullscreenElement ? 'full' : 'window'; });
@@ -1966,7 +1966,7 @@ function aimUpdate(dt) {
   $('scope').classList.toggle('hide', !(def?.scope && P.ads > 0.9));
   return zoom;
 }
-function toggleView() { cfg.view = cfg.view === 'third' ? 'first' : 'third'; $('view').value = cfg.view; cfgSave(); }
+function toggleView() { cfg.view = cfg.view === 'third' ? 'first' : 'third'; $('camView').value = cfg.view; cfgSave(); }
 
 // ---------- controller (standard gamepad mapping) ----------
 const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
