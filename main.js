@@ -28,10 +28,11 @@ let save = Object.assign({ stash: 0, best: 0 }, window.claude?.hot?.data, store.
 window.claude?.hot?.snapshot?.(() => save);
 
 // ---------- settings (saved in this browser) ----------
-const DEFAULT_KEYS = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', use: 'KeyE', reload: 'KeyR', map: 'KeyM', fire: 'KeyF', view: 'KeyV' };
-const DEFAULT_CFG = { sens: 1, tsens: 1, invertY: false, fov: 72, master: 0.8, music: 0.35, sfxv: 0.9, hudScale: 1, quality: null, view: 'third', fpsCap: 0 };
-const DEFAULT_PAD = { fire: 7, ads: 6, jump: 0, use: 2, reload: 1, next: 5, prev: 4, sprint: 10, view: 11, map: 8, pause: 9 };
-function loadCfg() { let c = {}; try { c = JSON.parse(localStorage.getItem('salvage-hour-settings') || '{}'); } catch {} return { ...DEFAULT_CFG, ...c, keys: { ...DEFAULT_KEYS, ...c.keys }, pad: { ...DEFAULT_PAD, ...c.pad } }; }
+const DEFAULT_KEYS = { forward: 'KeyW', back: 'KeyS', left: 'KeyA', right: 'KeyD', jump: 'Space', sprint: 'ShiftLeft', use: 'KeyE', reload: 'KeyR', map: 'KeyM', fire: 'KeyF', view: 'KeyV', crouch: 'KeyC' };
+const DEFAULT_CFG = { sens: 1, tsens: 1, invertY: false, fov: 72, master: 0.8, music: 0.35, sfxv: 0.9, hudScale: 1, quality: null, view: 'third', fpsCap: 0, mode: 'solo' };
+const DEFAULT_PAD = { fire: 7, ads: 6, jump: 0, use: 2, reload: 3, crouch: 1, next: 5, prev: 4, sprint: 10, view: 11, map: 8, pause: 9 };
+const DEFAULT_SKIN = { suit: '#3b4a5c', trim: '#c9b38f', visor: '#9cc5a1', gun: '#1a1816' };
+function loadCfg() { let c = {}; try { c = JSON.parse(localStorage.getItem('salvage-hour-settings') || '{}'); } catch {} return { ...DEFAULT_CFG, ...c, keys: { ...DEFAULT_KEYS, ...c.keys }, pad: { ...DEFAULT_PAD, ...c.pad }, skin: { ...DEFAULT_SKIN, ...c.skin } }; }
 function cfgSave() { try { localStorage.setItem('salvage-hour-settings', JSON.stringify(cfg)); } catch {} }
 let cfg = loadCfg();
 
@@ -222,26 +223,40 @@ const sky = new Sky();
 sky.scale.setScalar(1200);
 const sunDir = new V3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(80), THREE.MathUtils.degToRad(215));
 const su = sky.material.uniforms;
-su.turbidity.value = 3; su.rayleigh.value = 1.6; su.mieCoefficient.value = 0.003; su.mieDirectionalG.value = 0.8;
-su.sunPosition.value.copy(sunDir);
 if (su.showSunDisc) su.showSunDisc.value = 0; // the HDR disc overflows bloom into black pixels
 if (su.cloudCoverage) { su.cloudCoverage.value = 0.45; su.cloudDensity.value = 0.5; }
-{
-  const envScene = new THREE.Scene(); envScene.add(sky);
-  const pm = new THREE.PMREMGenerator(renderer);
-  scene.environment = pm.fromScene(envScene, 0, 0.1, 1500).texture;
-  pm.dispose();
-  scene.add(sky);
-}
-scene.environmentIntensity = 0.4;
+scene.add(sky);
 scene.fog = new THREE.FogExp2(0x6e5446, 0.0045);
-
 const sun = new THREE.DirectionalLight(0xffb27a, 3.2);
 sun.castShadow = true;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 500;
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04; sun.shadow.radius = 3;
 scene.add(sun, sun.target);
-scene.add(new THREE.HemisphereLight(0x8fa6c8, 0x3a2a20, 0.35));
+const hemi = new THREE.HemisphereLight(0x8fa6c8, 0x3a2a20, 0.35); scene.add(hemi);
+// polar angle of the sun, sky settings, sun colour and strength, fog colour and density at ground level, exposure, sky light
+const TOD = {
+  day: { phi: 42, sky: [1.6, 0.9, 0.0015, 0.55], sun: [0xfff0dc, 4.2], fog: [0x8f9eab, 0.0018], exp: 0.36, env: 0.55, hemi: [0xa9c4e8, 0x4a4234, 0.5], night: 0 },
+  sunset: { phi: 78, sky: [4, 2.2, 0.0025, 0.62], sun: [0xff9a66, 2.6], fog: [0x6b4a5e, 0.0032], exp: 0.62, env: 0.4, hemi: [0x9a7fb8, 0x3a2a20, 0.4], night: 0 },
+  night: { phi: 55, sky: [0.6, 0.15, 0.001, 0.5], sun: [0x9fb4ff, 0.55], fog: [0x0c1018, 0.003], exp: 0.75, env: 0.18, hemi: [0x34446a, 0x0c0a08, 0.3], night: 1 },
+};
+let tod = TOD.sunset, lastSkyPhi = -1;
+function setTimeOfDay(name) {
+  tod = TOD[name] || TOD.sunset;
+  sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(tod.phi), THREE.MathUtils.degToRad(215));
+  const [tu, ra, mc, mg] = tod.sky; su.turbidity.value = tu; su.rayleigh.value = ra; su.mieCoefficient.value = mc; su.mieDirectionalG.value = mg;
+  su.sunPosition.value.copy(sunDir); if (tod.night) su.sunPosition.value.set(sunDir.x, -0.08, sunDir.z); // a dark sky; the light becomes moonlight
+  sun.color.set(tod.sun[0]); sun.intensity = tod.sun[1]; scene.fog.color.set(tod.fog[0]);
+  hemi.color.set(tod.hemi[0]); hemi.groundColor.set(tod.hemi[1]); hemi.intensity = tod.hemi[2];
+  renderer.toneMappingExposure = tod.exp; scene.environmentIntensity = tod.env;
+  if (lastSkyPhi !== tod.phi + tod.night) { // rebuild the sky lighting only when it changes
+    lastSkyPhi = tod.phi + tod.night;
+    const envScene = new THREE.Scene(), sk = new Sky(); sk.scale.setScalar(1200); Object.assign(sk.material.uniforms.sunPosition.value, su.sunPosition.value);
+    for (const k of ['turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) sk.material.uniforms[k].value = su[k].value;
+    if (sk.material.uniforms.showSunDisc) sk.material.uniforms.showSunDisc.value = 0;
+    envScene.add(sk); const pm = new THREE.PMREMGenerator(renderer); scene.environment?.dispose(); scene.environment = pm.fromScene(envScene, 0, 0.1, 1500).texture; pm.dispose();
+  }
+}
+setTimeOfDay('day');
 
 // ---------- world building ----------
 const boxes = [];           // collision AABBs (Box3)
@@ -658,6 +673,7 @@ function buildGun(slot) { // the item in hand: a weapon model, a heal or shield 
   if (!slot) return;
   if (slot.kind === 'heal') { const h = HEALS[slot.id]; const p = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.2), h.sh && !h.hp ? M.shieldMat : M.medMat); p.position.x = -0.04; gun.add(p); return; }
   muzzle.position.copy(gunParts(gun, slot)); gun.add(muzzle);
+  skinGun.color.set(cfg.skin.gun); for (const c of gun.children) if (c.material === M.gunmetal) c.material = skinGun;
 }
 function gunParts(gun, slot) { // builds the weapon model into a group; returns the muzzle position
   const part = (w, h, d, x, y, z, m = M.gunmetal) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); p.castShadow = true; gun.add(p); return p; };
@@ -675,6 +691,7 @@ function gunParts(gun, slot) { // builds the weapon model into a group; returns 
   barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.012, -L / 2 - bl / 2 + 0.04); gun.add(barrel);
   return new V3(0, 0.012, -L / 2 - bl);
 }
+const skinGun = new THREE.MeshStandardMaterial({ metalness: 0.55, roughness: 0.4 });
 const flashLight = new THREE.PointLight(0xffb060, 0, 12, 2); camera.add(flashLight); flashLight.position.set(0.2, -0.1, -0.8);
 const boomLight = new THREE.PointLight(0xff7a3a, 0, 20, 2); scene.add(boomLight);
 
@@ -789,11 +806,11 @@ function makeLoot(spec) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: it.kind === 'heal' ? '#' + mat.emissive.getHexString() : TIERS[it.t].c, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
   glow.scale.setScalar(it.kind === 'weapon' ? 1.1 : 0.9); glow.position.y = 0.2; glow.material.opacity = 0.4;
   g.add(gem, glow); scene.add(g);
-  return { g, gem, p: spec.p.clone(), crate: false, item: it, done: false, hold: 0.25 };
+  return { g, gem, p: spec.p.clone(), crate: false, item: it, done: false, hold: 0 };
 }
 
 // extraction flare
-const exfil = new THREE.Group(); scene.add(exfil);
+const exfil = new THREE.Group(); scene.add(exfil); exfil.visible = false; // shortcut: extraction removed from the battle royale; the flare stays for a later mode
 {
   const beamTex = (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 128; const g = c.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, 'rgba(255,255,255,1)'); g.fillStyle = gr; g.fillRect(0, 0, 4, 128); return new THREE.CanvasTexture(c); })();
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.6, 120, 24, 1, true), new THREE.MeshBasicMaterial({ map: beamTex, color: new THREE.Color(0.4, 2.2, 0.9), transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
@@ -859,7 +876,7 @@ function drawMap() {
   g.drawImage(mapBg, 0, 0);
   if (state === 'plane') { g.strokeStyle = 'rgba(255,255,255,.8)'; g.setLineDash([6, 6]); g.lineWidth = 2; g.beginPath(); g.moveTo(W2M(flight.a.x), W2M(flight.a.z)); g.lineTo(W2M(flight.b.x), W2M(flight.b.z)); g.stroke(); g.setLineDash([]); }
   if (zone.centers.length) { g.lineWidth = 2; g.strokeStyle = '#b07bff'; g.beginPath(); g.arc(W2M(zone.c.x), W2M(zone.c.z), zone.r / 1000 * S, 0, 7); g.stroke(); g.strokeStyle = 'rgba(255,255,255,.85)'; g.beginPath(); g.arc(W2M(zone.to.x), W2M(zone.to.z), zone.toR / 1000 * S, 0, 7); g.stroke(); }
-  g.fillStyle = '#5dff9b'; g.beginPath(); g.arc(W2M(exfil.position.x), W2M(exfil.position.z), S / 50, 0, 7); g.fill();
+  g.fillStyle = '#7fb8ff'; for (const e of enemies) if (e.team === ME.team && e.kind === 'bot' && !e.dead && !e.hide) { g.beginPath(); g.arc(W2M(e.pos.x), W2M(e.pos.z), S / 70, 0, 7); g.fill(); }
   const p = state === 'plane' ? carrier.position : P.pos;
   g.save(); g.translate(W2M(p.x), W2M(p.z)); g.rotate(-P.yaw); g.fillStyle = '#ffb340'; g.strokeStyle = '#000'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -S / 40); g.lineTo(S / 60, S / 55); g.lineTo(-S / 60, S / 55); g.closePath(); g.fill(); g.stroke(); g.restore();
 }
@@ -867,7 +884,7 @@ function toggleMap() { mapBig = !mapBig; mapC.classList.toggle('big', mapBig); }
 mapC.addEventListener('click', toggleMap);
 
 // ---------- game state ----------
-const RAID = 480;
+const RAID = 600; // fail-safe; the zone ends the match well before this
 const P = { pos: new V3(), vel: new V3(), vy: 0, yaw: 0, pitch: 0, hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, nextShot: 0, kick: 0, bob: 0, ground: true, climb: null, airT: 0 };
 let state = 'menu', clock = 0, raidT = RAID, carried = [], kills = 0, searchT = 0, exT = 0, dmg = 0, shake = 0, paused = false;
 let built = '', levelBoxes = 0, carrier, player, glider;
@@ -890,7 +907,7 @@ async function build(q) {
   for (let i = 0; i < q.lamps; i++) { const L = new THREE.PointLight(0xff9a4a, 90, 26, 2); scene.add(L); lamps.push(L); }
   camera.add(gun); gun.scale.setScalar(0.8);
   if (carrier) scene.remove(carrier); carrier = makeCarrier(); carrier.visible = false; scene.add(carrier);
-  if (player) scene.remove(player.g); player = makeHuman(0x3b4a5c, 0xd9832e, 0x66e0ff, true); player.g.visible = false; scene.add(player.g);
+  if (player) scene.remove(player.g); player = makeHuman(cfg.skin.suit, cfg.skin.trim, cfg.skin.visor, true); player.g.visible = false; scene.add(player.g);
   glider = makeGlider(); glider.visible = false; player.g.add(glider);
   sun.shadow.mapSize.set(q.shadow, q.shadow); sun.shadow.map?.dispose(); sun.shadow.map = null;
   buildComposer(q);
@@ -900,6 +917,7 @@ async function build(q) {
 }
 
 async function startRaid(nm) { // nm: the server's start message for an online match
+  readyT = 0; $('play').textContent = 'Ready'; resetPose(player); if (partnerRig) partnerRig.g.visible = false;
   audioInit();
   if (built !== qName) await build(Q[qName]);
   boxes.length = levelBoxes; // drop crate colliders from the last raid
@@ -913,6 +931,7 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   Math.random = R0;
   // wardens and drones are kept for other modes; the 20-player drop uses bots (solo) or real players (online)
   exfil.position.copy(EXFILS[nm ? nm.exfil : Math.floor(Math.random() * EXFILS.length)]);
+  setTimeOfDay(['day', 'sunset', 'night'][nm ? nm.seed % 3 : Math.floor(Math.random() * 3)]);
   // flight path: a straight line across the map that passes near town
   const ang = nm ? nm.ang : Math.random() * Math.PI * 2, off = nm ? nm.off : (Math.random() - 0.5) * 160;
   flight.dir.set(Math.cos(ang), 0, Math.sin(ang));
@@ -923,7 +942,7 @@ async function startRaid(nm) { // nm: the server's start message for an online m
   lobbySkill = 0.2 + Math.random() * 0.25; // some lobbies are tougher than others
   net.host = nm ? nm.host : 0;
   const nBots = nm ? (nm.host === net.id ? nm.bots || 0 : 0) : 29;
-  for (let i = 0; i < nBots; i++) enemies.push(makeBot(i));
+  for (let i = 0; i < nBots; i++) { const b = makeBot(i); b.team = nm ? 1000 + i : cfg.mode === 'duo' ? (i === 0 ? 0 : 1 + Math.floor((i - 1) / 2)) : i + 1; if (b.team === 0) { b.name = 'Partner'; b.skill = 0.55; } enemies.push(b); }
   carrier.position.copy(flight.a); carrier.rotation.set(0, Math.atan2(flight.dir.x, flight.dir.z), 0); carrier.visible = true;
   inv.fill(null); inv[0] = { kind: 'weapon', id: 'pistol', t: 0, mag: 8 }; sel = 0; equip();
   Object.assign(P, { hp: 100, sh: 0, useT: 0, reserve: 60, reload: 0, vy: 0, kick: 0, climb: null, yaw: Math.atan2(-flight.dir.x, -flight.dir.z), pitch: -0.3 });
@@ -940,24 +959,25 @@ function endRaid(how) {
   if (state === 'over') return;
   state = 'over'; document.exitPointerLock?.();
   if (wind) { wind.gain.value = 0; hum.gain.value = 0; }
-  const value = carried.reduce((s, l) => s + (l.v || 0), 0) + kills * 120;
-  const won = how === 'extracted' || how === 'victory';
-  if (won) { save.stash += value; save.best = Math.max(save.best, value); if (how === 'victory') save.wins = (save.wins || 0) + 1; store.set(save); }
+  const won = how === 'victory';
+  const place = won ? 1 : Math.max(1, new Set(enemies.filter(e => (e.kind === 'bot' || e.kind === 'remote') && !e.dead && e.team !== ME.team).map(e => e.team ?? e.id)).size + 1);
+  const value = carried.reduce((s, l) => s + (l.v || 0), 0) + kills * 50 + Math.max(0, 31 - place) * 10 + (won ? 500 : 0);
+  save.stash += value; save.best = Math.max(save.best, value); save.games = (save.games || 0) + 1; save.kills = (save.kills || 0) + kills; if (won) save.wins = (save.wins || 0) + 1; store.set(save); cloudSave();
   if (net.on) { net.on = false; net.was = true; const ws = net.ws; net.ws = null; ws?.close(); }
-  $('rTitle').textContent = how === 'victory' ? 'Last one standing' : won ? 'Extracted' : how === 'kia' ? 'Killed in action' : 'Missing in action';
-  $('rTitle').style.color = won ? 'var(--green)' : 'var(--red)';
-  $('rSub').textContent = won ? `You got out with ${carried.length} items and ${kills} kills.` : (lastHit ? `Eliminated by ${lastHit}. ` : '') + 'Everything you carried is lost.';
+  $('rTitle').textContent = won ? '#1 · Last team standing' : `#${place} of ${cfg.mode === 'duo' ? 15 : 30}`;
+  $('rTitle').style.color = won ? 'var(--sage)' : 'var(--ink)';
+  $('rSub').textContent = won ? `You won with ${kills} kill${kills === 1 ? '' : 's'}.` : how === 'quit' ? 'You left the match.' : `${lastHit ? `Eliminated by ${lastHit}` : 'Eliminated'}. ${kills} kill${kills === 1 ? '' : 's'}.`;
   $('rLoot').innerHTML = '';
-  for (const l of [...carried, ...(kills ? [{ n: `Bounties ×${kills}`, v: kills * 120 }] : [])]) {
+  for (const l of [{ n: `Placement #${place}`, v: Math.max(0, 31 - place) * 10 + (won ? 500 : 0) }, ...(kills ? [{ n: `Eliminations ×${kills}`, v: kills * 50 }] : []), ...carried]) {
     const li = document.createElement('li'); const a = document.createElement('span'), b = document.createElement('span');
     a.textContent = l.n; if (l.t !== undefined) a.style.color = TIERS[l.t].c; b.textContent = `${l.v} cr`; li.append(a, b); $('rLoot').append(li);
   }
-  $('rVal').textContent = `${won ? value : 0} cr`; $('rStash').textContent = `${save.stash} cr`;
+  $('rVal').textContent = `+${value} cr`; $('rStash').textContent = `${save.stash} cr`;
   $('hud').classList.add('hide'); $('touch').classList.add('hide'); $('result').classList.remove('hide'); $('fsHud')?.classList.add('hide');
   player.g.visible = false; carrier.visible = false; zoneMesh.visible = false; zone.centers = [];
   showMenuStats();
 }
-function showMenuStats() { $('mStash').textContent = `${save.stash} cr`; $('mBest').textContent = `${save.best} cr`; $('mWins').textContent = String(save.wins || 0); }
+function showMenuStats() { $('mStash').textContent = `${save.stash} cr`; $('mBest').textContent = String(save.kills || 0); $('mWins').textContent = String(save.wins || 0); }
 
 // ---------- HUD helpers ----------
 function toast(t, color) { const d = document.createElement('div'); d.textContent = t; if (color) d.style.borderLeft = `4px solid ${color}`; $('toasts').append(d); setTimeout(() => d.remove(), 3300); }
@@ -979,7 +999,10 @@ addEventListener('keydown', e => {
   const a = act(e.code);
   if (MOVE[a]) input[MOVE[a]] = 1;
   if (a === 'sprint') input.sprint = true;
-  if (a === 'use') input.use = true;
+  if (a === 'use') { if (!e.repeat) input.useEdge = true; input.use = true; }
+  if (e.code === 'Escape' && active() && paused && !isTouch) { paused = false; $('pause').classList.add('hide'); lockPointer(); }
+  else if (e.code === 'Escape' && active() && !locked()) { paused = true; $('pause').classList.remove('hide'); }
+  if (a === 'crouch') input.crouch = true;
   if (a === 'reload') startReload();
   if (a === 'map' && active()) toggleMap();
   if (a === 'jump') { if (!e.repeat) input.jump = true; if (active()) e.preventDefault(); }
@@ -993,10 +1016,11 @@ addEventListener('keyup', e => {
   if (MOVE[a]) input[MOVE[a]] = 0;
   if (a === 'sprint') input.sprint = false;
   if (a === 'use') input.use = false;
+  if (a === 'crouch') input.crouch = false;
   if (a === 'fire') input.fire = false;
 });
 addEventListener('blur', () => { for (const k of ['f', 'b', 'l', 'r']) input[k] = 0; input.fire = input.use = input.sprint = false; });
-function look(dx, dy, s) { P.yaw -= dx * s; P.pitch = clamp(P.pitch - dy * s * (cfg.invertY ? -1 : 1), -1.45, 1.45); }
+function look(dx, dy, s) { P.swayX = clamp((P.swayX || 0) + dx * 0.0004, -0.04, 0.04); P.swayY = clamp((P.swayY || 0) + dy * 0.0004, -0.04, 0.04); P.yaw -= dx * s; P.pitch = clamp(P.pitch - dy * s * (cfg.invertY ? -1 : 1), -1.45, 1.45); }
 renderer.domElement.addEventListener('mousedown', e => {
   if (isTouch || !active()) return;
   if (!locked()) lockPointer();
@@ -1032,7 +1056,11 @@ if (isTouch) {
   $('bRel').addEventListener('pointerdown', startReload);
 }
 
-$('play').addEventListener('click', () => startRaid());
+$('play').addEventListener('click', () => { // ready up
+  if (cfg.online) return netConnect();
+  if (readyT > 0) { readyT = 0; $('play').textContent = 'Ready'; return; }
+  readyT = 1.2; $('play').textContent = 'Dropping in… (click to cancel)';
+});
 // full screen: only from a click, and some browsers (iPhone Safari) refuse it, so hide the buttons there
 const fsEl = document.documentElement, canFs = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
 function toggleFullscreen() {
@@ -1094,7 +1122,7 @@ function land(ground) {
   state = 'play'; P.pos.y = ground; P.vy = 0; P.vel.multiplyScalar(0.3); P.ground = true;
   player.g.visible = false; glider.visible = false; player.hips.rotation.set(0, 0, 0); player.armR.rotation.set(-1.25, 0, 0); player.armL.rotation.set(-1.35, 0, 0.45);
   shake = 0.35; burst(P.pos.clone().setY(ground + 0.1), 40, [0.6, 0.5, 0.4], 5, 0.5);
-  banner('Loot up. The green flare is your way out.', 3);
+  banner('Loot up. Last team standing wins.', 3);
   if (wind) { wind.gain.value = 0; hum.gain.value = 0; }
   P.pitch = 0;
 }
@@ -1123,7 +1151,7 @@ function fire(w, slot) {
     for (const b of boxes) if (ray.intersectBox(b, tmpV)) { const dd = tmpV.distanceTo(ray.origin); if (dd < best) best = dd; }
     if (d.y < 0) best = Math.min(best, -ray.origin.y / d.y);
     for (const e of enemies) {
-      if (e.dead || e.hide) continue;
+      if (e.dead || e.hide || (e.kind === 'bot' && e.team === ME.team)) continue;
       for (const [c, r, h] of e.hitSpheres()) { sph.set(c, r); if (ray.intersectSphere(sph, tmpV)) { const dd = tmpV.distanceTo(ray.origin); if (dd < best) { best = dd; hitE = e; head = h; } } }
     }
     const hit = ray.at(best, new V3());
@@ -1242,8 +1270,12 @@ function updatePlayer(dt) {
   const right = tmpV2.set(-fwdV.z, 0, fwdV.x);
   let mx = input.r - input.l + input.jx, mz = input.f - input.b - input.jy;
   const ml = Math.hypot(mx, mz); if (ml > 1) { mx /= ml; mz /= ml; }
-  const sprint = input.sprint && mz > 0.3 && P.reload <= 0;
-  const speed = P.useT > 0 ? 2 : sprint ? 7.6 : 4.6;
+  const sprint = input.sprint && mz > 0.3 && P.reload <= 0 && !input.crouch;
+  if (input.crouch && !P.crouch && sprint === false && input.sprint && P.ground && P.vel.length() > 6) P.slide = 0.75; // slide out of a sprint
+  P.crouch = input.crouch; P.slide = Math.max(0, (P.slide || 0) - dt);
+  const speed = P.slide > 0 ? 9.5 * P.slide / 0.75 + 3 : P.useT > 0 ? 2 : P.crouch ? 2.6 : sprint ? 7.6 : 4.6;
+  P.sprintK = lerp(P.sprintK || 0, sprint ? 1 : 0, 1 - Math.exp(-6 * dt));
+  P.eye = lerp(P.eye ?? 1.65, P.crouch || P.slide > 0 ? 1.1 : 1.65, 1 - Math.exp(-12 * dt));
   const want = tmpV3.set(0, 0, 0).addScaledVector(fwdV, mz * speed).addScaledVector(right, mx * speed);
   P.vel.lerp(want, 1 - Math.exp(-(P.ground ? 12 : 3) * dt));
   P.pos.addScaledVector(P.vel, dt);
@@ -1252,8 +1284,10 @@ function updatePlayer(dt) {
   P.vy -= 18 * dt; P.pos.y += P.vy * dt;
   collide(P.pos, 0.38, P.pos.y, 1.8);
   const g = groundAt(P.pos.x, P.pos.z, P.pos.y);
-  if (P.pos.y <= g) { P.pos.y = g; P.vy = 0; P.ground = true; } else if (P.pos.y - g > 0.05) P.ground = false;
-  P.bob += dt * P.vel.length() * 1.9 * (P.ground && P.vel.length() > 0.5 ? 1 : 0);
+  if (P.pos.y <= g) { if (!P.ground && P.vy < -7) { P.dip = Math.min(0.35, -P.vy * 0.025); sfx('hit', 0.25, 0.5); } P.pos.y = g; P.vy = 0; P.ground = true; } else if (P.pos.y - g > 0.05) P.ground = false;
+  const ob = P.bob; P.bob += dt * P.vel.length() * 1.9 * (P.ground && P.vel.length() > 0.5 && !P.slide ? 1 : 0);
+  if (Math.floor(ob / Math.PI) !== Math.floor(P.bob / Math.PI)) sfx('click', 0.12 + P.sprintK * 0.08, 0.5 + Math.random() * 0.15); // footsteps
+  P.dip = Math.max(0, (P.dip || 0) - dt * 1.2);
   const slot = inv[sel];
   if (slot?.kind === 'weapon') {
     const def = WEAPONS[slot.id];
@@ -1279,7 +1313,8 @@ function updateCamera(dt) {
   gun.visible = state === 'play' && !third && !scoped;
   if (state === 'play') {
     camera.rotation.set(P.pitch + (Math.random() - 0.5) * s, P.yaw + (Math.random() - 0.5) * s, 0, 'YXZ');
-    camera.position.set(P.pos.x, P.pos.y + 1.65 + Math.sin(P.bob * 2) * 0.035, P.pos.z);
+    camera.position.set(P.pos.x, P.pos.y + (P.eye ?? 1.65) - P.dip + Math.sin(P.bob * 2) * 0.035 * (1 + P.sprintK), P.pos.z);
+    camera.rotation.z = Math.sin(P.bob) * 0.006 * P.sprintK - (P.slide > 0 ? 0.05 : 0);
     player.g.visible = third; player.gun.visible = !!inv[sel];
     if (third) { // over the right shoulder; shots still go where the crosshair points
       camera.getWorldDirection(fwdV); camera.position.addScaledVector(fwdV, -3.2).add(tmpV.set(-fwdV.z, 0, fwdV.x).normalize().multiplyScalar(0.75)); camera.position.y += 0.15;
@@ -1289,7 +1324,8 @@ function updateCamera(dt) {
     P.kick = Math.max(0, P.kick - dt * 10);
     const a = P.ads || 0;
     gun.position.set(lerp(0.21, 0, a) + Math.cos(P.bob) * 0.012 * (1 - a), lerp(-0.2, -0.13, a) + Math.abs(Math.sin(P.bob)) * 0.012 * (1 - a) - (P.reload > 0 || P.climb ? 0.12 : 0) - (P.pick || 0), -0.44 + P.kick * 0.05);
-    gun.rotation.set(P.kick * 0.08 + (P.reload > 0 ? 0.6 : 0), 0, 0);
+    P.swayX = lerp(P.swayX || 0, 0, 1 - Math.exp(-8 * dt)); P.swayY = lerp(P.swayY || 0, 0, 1 - Math.exp(-8 * dt));
+    gun.rotation.set(P.kick * 0.08 + (P.reload > 0 ? 0.6 : 0) + P.swayY * (1 - a), P.swayX * (1 - a), P.sprintK * 0.25 * (1 - a));
     return;
   }
   // third person orbit around the aircraft or the falling player
@@ -1379,7 +1415,7 @@ function updateEnemies(dt) {
 }
 function deadAnim(e, dt) {
   if (e.kind === 'drone') { const g = e.g, fl = groundAt(g.position.x, g.position.z, g.position.y) + 0.45; if (g.position.y > fl) { e.vy -= 12 * dt; g.position.y = Math.max(fl, g.position.y + e.vy * dt); g.rotation.z += dt * 4; } }
-  else if (e.rig.hips.rotation.x > -1.45) { e.rig.hips.rotation.x -= dt * 4; e.rig.hips.position.y = Math.max(0.25, e.rig.hips.position.y - dt * 2); }
+  else if (e.rig.hips.rotation.x > -1.45) { e.fallZ ??= (Math.random() - 0.5) * 1.2; e.rig.hips.rotation.z = lerp(e.rig.hips.rotation.z, e.fallZ, dt * 4); e.rig.hips.rotation.x -= dt * 4; e.rig.hips.position.y = Math.max(0.25, e.rig.hips.position.y - dt * 2); }
 }
 function updateDrone(e, dt) {
   const g = e.g, dist = g.position.distanceTo(eye);
@@ -1476,6 +1512,7 @@ function updateWorld(dt) {
   for (let i = pickups.length - 1; i >= 0; i--) { const p = pickups[i]; p.t += dt * 5; p.g.position.lerp(tmpV.set(P.pos.x, P.pos.y + 1.1, P.pos.z), Math.min(1, p.t)); p.g.scale.setScalar(Math.max(0.01, 1 - p.t)); if (p.t >= 1) { scene.remove(p.g); pickups.splice(i, 1); } }
   P.pick = Math.max(0, (P.pick || 0) - dt * 0.4);
   updateZone(dt);
+  input.useEdge = false;
   let near = null, nd = 2.3;
   for (const l of loots) {
     if (l.done) continue;
@@ -1488,18 +1525,14 @@ function updateWorld(dt) {
   if ((near || lad) && state === 'play' && !P.climb) {
     $('prompt').classList.remove('hide');
     const k = isTouch ? 'USE' : 'E';
-    $('ptext').textContent = lad ? `Hold ${k} to climb` : near.crate ? `Hold ${k} to open chest` : `${k}: ${!inv.includes(null) && (near.item.kind === 'weapon' || near.item.kind === 'heal') ? 'swap for' : 'pick up'} ${itemName(near.item)}`;
+    $('ptext').textContent = lad ? `Hold ${k} to climb` : near.crate ? `Hold ${k} to open chest` : `Press ${k}: ${!inv.includes(null) && (near.item.kind === 'weapon' || near.item.kind === 'heal') ? 'swap for' : 'pick up'} ${itemName(near.item)}`;
     const need = lad ? 0.2 : near.hold;
-    if (input.use) { searchT += dt; if (searchT >= need) { if (lad) P.climb = lad; else takeLoot(near); searchT = 0; } } else searchT = 0;
+    if (!lad && !near.crate) { if (input.useEdge) takeLoot(near); searchT = 0; }
+    else if (input.use) { searchT += dt; if (searchT >= need) { if (lad) P.climb = lad; else takeLoot(near); searchT = 0; } } else searchT = 0;
     $('pfill').style.width = `${(searchT / need) * 100}%`;
   } else { $('prompt').classList.add('hide'); searchT = 0; }
 
-  const ed = Math.hypot(exfil.position.x - P.pos.x, exfil.position.z - P.pos.z);
-  exfil.userData.ring.scale.setScalar(1 + Math.sin(clock * 3) * 0.04);
-  exfil.userData.L.intensity = 35 + Math.sin(clock * 9) * 8;
-  if (ed < 4 && state === 'play') { exT += dt; banner(`Extracting… ${Math.max(0, 5 - exT).toFixed(1)}s`, 0.2); if (exT >= 5) { if (net.on) net.send({ t: 'extract' }); return endRaid('extracted'); } } else exT = 0;
-
-  if (state === 'play' && !net.on && !enemies.some(b => b.kind === 'bot' && (!b.dead || b.out))) return endRaid('victory');
+  if (state === 'play' && !net.on && !enemies.some(b => b.kind === 'bot' && !b.dead && b.team !== ME.team)) return endRaid('victory');
   raidT -= dt; if (raidT <= 0) return endRaid('mia');
 
   for (const t of tracers) if (t.visible && (t.userData.t -= dt) <= 0) t.visible = false;
@@ -1519,7 +1552,7 @@ const proj = new V3();
 function updateHud() {
   const m = Math.floor(Math.max(0, raidT) / 60), s = Math.floor(Math.max(0, raidT) % 60);
   setText('timer', `${m}:${String(s).padStart(2, '0')}`); $('timer').classList.toggle('low', raidT < 60);
-  setText('loot', `Carrying ${carried.reduce((a, l) => a + l.v, 0) + kills * 120} cr · ${carried.length} items`);
+  setText('loot', `${cfg.mode === 'duo' ? 'Duos' : 'Solo'} · ${carried.reduce((a, l) => a + l.v, 0)} cr in valuables`);
   setText('hpv', String(Math.ceil(P.hp))); $('hpfill').style.width = `${P.hp}%`;
   setText('shv', String(Math.ceil(P.sh))); $('shfill').style.width = `${P.sh}%`;
   const cur = inv[sel];
@@ -1528,12 +1561,6 @@ function updateHud() {
   setText('alive', `${enemies.filter(e => (e.kind === 'bot' || e.kind === 'remote') && !e.dead).length + 1} alive`);
   setText('kills', `${kills} kill${kills === 1 ? '' : 's'}`);
   setText('alt', state === 'fall' || state === 'glide' ? `${state === 'glide' ? 'Gliding' : 'Freefall'} · ${Math.round(P.pos.y - groundAt(P.pos.x, P.pos.z, P.pos.y))} m` : state === 'plane' ? 'Pick your landing spot on the map' : Math.hypot(P.pos.x - zone.c.x, P.pos.z - zone.c.z) > zone.r ? 'Outside the zone: get inside!' : zoneText());
-  proj.copy(exfil.position).setY(3).project(camera);
-  const behind = proj.z > 1; let x = proj.x, y = proj.y; if (behind) { x = -x; y = -y; }
-  const k = Math.max(Math.abs(x), Math.abs(y)); if (behind || k > 0.92) { x = x / k * 0.92; y = y / k * 0.92; }
-  const el = $('exfil'); el.style.left = `${(x * 0.5 + 0.5) * innerWidth / cfg.hudScale}px`; el.style.top = `${(-y * 0.5 + 0.5) * innerHeight / cfg.hudScale}px`;
-  const from = state === 'plane' ? carrier.position : P.pos;
-  setText('exfil', `EXFIL ${Math.round(Math.hypot(exfil.position.x - from.x, exfil.position.z - from.z))} m`);
   bannerT -= 1 / 60; $('banner').style.opacity = bannerT > 0 ? 1 : 0;
   drawMap();
 }
@@ -1546,7 +1573,7 @@ function updateLights(dt) {
   if (sc.right !== size) { sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.updateProjectionMatrix(); }
   const tx = Math.round(c.x / step) * step, tz = Math.round(c.z / step) * step;
   sun.target.position.set(tx, 0, tz); sun.position.set(tx, 0, tz).addScaledVector(sunDir, 250);
-  scene.fog.density = lerp(0.0045, 0.0014, alt / 220);
+  scene.fog.density = lerp(tod.fog[1], tod.fog[1] * 0.35, alt / 220);
   if ((lampT -= dt) <= 0) {
     lampT = 0.5;
     const near = [...lampSpots].sort((a, b) => a.distanceToSquared(c) - b.distanceToSquared(c));
@@ -1565,7 +1592,7 @@ function frame(t) {
   if (!built) return;
   pollPad(dt);
   if (state === 'menu' || state === 'over') {
-    const a = clock * 0.04; camera.position.set(Math.sin(a) * 150, 70, Math.cos(a) * 150); camera.lookAt(0, 10, 0);
+    lobbyScene(dt);
     gun.visible = false;
   } else if (!paused) {
     if (carrier.visible) flyCarrier(dt);
@@ -1591,7 +1618,7 @@ function frame(t) {
 // ---------- solo: 19 bots that ride the aircraft, drop, loot and fight like players ----------
 const BOT_NAMES = ['Rook', 'Vesper', 'Kilo', 'Marlow', 'Juno', 'Brask', 'Tally', 'Odin', 'Pike', 'Sable', 'Nyx', 'Corvid', 'Hale', 'Ember', 'Quill', 'Dune', 'Moss', 'Ratchet', 'Wren', 'Ash', 'Bishop', 'Cinder', 'Drift', 'Echo', 'Flint', 'Grim', 'Halo', 'Ivy', 'Jinx', 'Knox'];
 let lobbySkill = 0.3;
-const ME = { me: true, name: 'You', pos: P.pos, get dead() { return state !== 'play'; } };
+const ME = { me: true, name: 'You', team: 0, pos: P.pos, get dead() { return state !== 'play'; } };
 const bA = new V3(), bB = new V3(), bC = new V3();
 const dps = w => w ? WEAPONS[w.id].dmg * weaponMul(w.t) * WEAPONS[w.id].pellets / WEAPONS[w.id].rate : 0;
 function makeBot(i) {
@@ -1602,14 +1629,16 @@ function makeBot(i) {
   // aim for ground-level chests near the flight line (no roofs: bots can't climb ladders)
   const ok = s => s.p.y < 1 && Math.abs(bA.subVectors(s.p, flight.a).setY(0).dot(new V3(-flight.dir.z, 0, flight.dir.x))) < 200;
   const near = spawnPts.loot.filter(s => ok(s) && (s.crate || Math.random() < 0.3)), all = near.length ? near : spawnPts.loot.filter(s => s.p.y < 1);
-  const spot = all[Math.floor(Math.random() * all.length)].p;
+  let spot = all[Math.floor(Math.random() * all.length)].p;
+  for (let k = 0; k < 6 && groundAt(spot.x, spot.z, 500) > 1; k++) spot = all[Math.floor(Math.random() * all.length)].p; // never aim at a roof
   const along = bA.subVectors(spot, flight.a).setY(0).dot(flight.dir);
   return Object.assign(e, { i, looted: 0, name: BOT_NAMES[i % BOT_NAMES.length], mode: 'plane', hide: true, sh: 0, wpn: null, heals: [], bag: [], foe: null, vis: false, skill: clamp(lobbySkill + Math.random() * 0.35, 0.15, 0.8), thinkT: Math.random(), goal: null, goalLoot: null, skip: new Set(), healT: 0, calm: 0, chase: 0, vel: new V3(), vy: 0, nextShot: 0, reload: 0, landAt: spot.clone().add(new V3((Math.random() - 0.5) * 8, 0, (Math.random() - 0.5) * 8)), jumpAt: clamp(along + (Math.random() - 0.5) * 80, 15, flight.len - 45), armZ: [rig.armL.rotation.z, rig.armR.rotation.z] });
 }
 function updateBot(e, dt) {
   const rig = e.rig;
   if (e.mode === 'plane') {
-    if (flight.t < e.jumpAt) return;
+    if (e.team === ME.team ? state === 'plane' : flight.t < e.jumpAt) return; // your partner jumps with you
+    if (e.team === ME.team) e.landAt.copy(P.pos).add(new V3(4, 0, 3)).setY(0);
     e.mode = 'air'; e.hide = false; e.g.visible = true;
     e.pos.copy(carrier.position).y -= 3; e.vel.copy(flight.dir).multiplyScalar(12); e.vy = -2;
     return;
@@ -1630,7 +1659,8 @@ function updateBot(e, dt) {
     else if (e.wpn.mag <= 0) e.reload = WEAPONS[e.wpn.id].type === 'shotgun' ? 2.4 : 1.8;
     else if (e.vis && e.react <= 0 && clock >= e.nextShot) botShoot(e, f, d, def);
   } else if (e.healT > 0) { if ((e.healT -= dt) <= 0) botHeal(e); }
-  else goal = e.goal;
+  else goal = e.via && e.pos.distanceTo(e.via) > 1.5 ? e.via : e.goal;
+  if (!f) speed = e.goalLoot || e.team === ME.team ? 5.6 : 4.4; // run between spots
   let moving = 0;
   if (goal) {
     const dir = bA.subVectors(goal, e.pos).setY(0), len = dir.length();
@@ -1667,10 +1697,10 @@ function botAir(e, dt) {
 function botThink(e) {
   if (e.foe?.dead) e.foe = null;
   // nearest foe in sight: the player or another bot on the ground
-  let best = null, bd = e.wpn ? (e.looted < 4 ? 28 : 55) : 0; // early on they loot first and only fight what's close
+  let best = null, bd = e.wpn ? (e.looted < 2 ? 30 : 60) : 0; // early on they loot first and only fight what's close
   const from = bA.set(e.pos.x, e.pos.y + 1.6, e.pos.z);
   for (const o of [ME, ...enemies]) {
-    if (o === e || o.dead || o.hide || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue;
+    if (o === e || o.dead || o.hide || o.team === e.team || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue;
     const d = o.pos.distanceTo(e.pos);
     if (d < bd && !segBlocked(from, bB.set(o.pos.x, o.pos.y + 1.5, o.pos.z))) { best = o; bd = d; }
   }
@@ -1685,15 +1715,11 @@ function botThink(e) {
   if (zone.centers.length && Math.hypot(e.pos.x - zone.to.x, e.pos.z - zone.to.z) > zone.toR * 0.85 + 2 && zone.t > ZONE[zone.stage][0] * 0.5) { // get into the next circle
     e.goalLoot = null; e.goal = bC.subVectors(zone.to, e.pos).setY(0).setLength(Math.min(30, zone.toR * 0.5 + 25)).add(e.pos).clone(); return;
   }
-  if (e.wpn && (e.looted >= 6 || e.calm > 40)) { // geared up: go hunting for the nearest fight
+  if (e.team === ME.team && state === 'play' && e.pos.distanceTo(P.pos) > 22) { e.goalLoot = null; e.goal = P.pos.clone().add(new V3(3, 0, 3)); return; } // stay with you
+  if (e.wpn && (e.looted >= 3 || e.calm > 25)) { // geared up: go hunting for the nearest fight
     let t = null, td = 260;
-    for (const o of [ME, ...enemies]) { if (o === e || o.dead || o.hide || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue; const d = o.pos.distanceTo(e.pos); if (d < td) { t = o; td = d; } }
+    for (const o of [ME, ...enemies]) { if (o === e || o.dead || o.hide || o.team === e.team || (o.kind === 'bot' && o.mode !== 'ground') || (o.kind && o.kind !== 'bot' && !(o.kind === 'remote' && !o.isBot))) continue; const d = o.pos.distanceTo(e.pos); if (d < td) { t = o; td = d; } }
     if (t) { e.goalLoot = null; e.goal = t.pos.clone(); return; }
-  }
-  if (raidT < 150) { // late in the raid: head out
-    e.goal = exfil.position; e.goalLoot = null;
-    if (Math.hypot(exfil.position.x - e.pos.x, exfil.position.z - e.pos.z) < 4) { e.dead = e.out = e.hide = true; e.g.visible = false; toast(`${e.name} extracted`); }
-    return;
   }
   const gl = e.goalLoot;
   if (gl && !gl.done && Math.hypot(gl.p.x - e.pos.x, gl.p.z - e.pos.z) < 1.6 && Math.abs(gl.p.y - e.pos.y) < 1.5) { botTake(e, gl); e.goalLoot = null; }
@@ -1706,11 +1732,20 @@ function botThink(e) {
     }
     e.goalLoot = pick; e.goal = pick ? pick.p : (e.goal && e.pos.distanceTo(e.goal) > 3 ? e.goal : navNodes[Math.floor(Math.random() * navNodes.length)]);
   }
+  botRoute(e);
+}
+function botRoute(e) { // a wall in the way: go via the street corner that is visible and closest to the goal
+  e.via = null; if (!e.goal || e.pos.distanceTo(e.goal) < 4) return;
+  const a = bA.set(e.pos.x, e.pos.y + 1, e.pos.z), b = bB.set(e.goal.x, e.goal.y + 1, e.goal.z);
+  if (!segBlocked(a, b)) return;
+  let best = null, bd = 1e9;
+  for (const n of navNodes) { const d = n.distanceTo(e.pos) + n.distanceTo(e.goal); if (d < bd && n.distanceTo(e.pos) > 2 && !segBlocked(a, bC.set(n.x, n.y + 1, n.z))) { bd = d; best = n; } }
+  e.via = best;
 }
 function botTake(e, l, confirmed) {
   if (net.on && !confirmed) { if (!l.pending) { l.pending = true; net.send({ t: 'loot', id: l.id, bot: e.i }); } return; }
   e.looted++;
-  if (l.crate) return openCrate(l, drop);
+  if (l.crate) { const n = loots.length; openCrate(l, drop); if (!net.on) for (const x of loots.slice(n)) if (x.item.kind !== 'ammo' && (x.item.kind !== 'weapon' || dps(x.item) > dps(e.wpn))) botTake(e, x); return; } // grab the good stuff straight away
   l.done = true; scene.remove(l.g);
   const it = l.item;
   if (it.kind === 'weapon') { if (e.wpn) drop(e.pos, [e.wpn]); e.wpn = it; e.rig.gun.visible = true; e.reload = 0; }
@@ -1819,7 +1854,7 @@ function updateRemote(r, dt) {
 // ---------- home, settings and online screens ----------
 const RANGES = { sens: v => `${(+v).toFixed(2)}×`, tsens: v => `${(+v).toFixed(2)}×`, fov: v => `${v}°`, master: v => `${Math.round(v * 100)}%`, music: v => `${Math.round(v * 100)}%`, sfxv: v => `${Math.round(v * 100)}%`, hudScale: v => `${Math.round(v * 100)}%` };
 const OUT = { sfxv: 'o-sfx', hudScale: 'o-hud' };
-const BIND_LABELS = { forward: 'Move forward', back: 'Move back', left: 'Strafe left', right: 'Strafe right', jump: 'Jump, drop, glider', sprint: 'Sprint', use: 'Use, search, climb', reload: 'Reload', map: 'Big map', fire: 'Fire (left mouse too)', view: 'First/third person' }; // aim is the right mouse button
+const BIND_LABELS = { forward: 'Move forward', back: 'Move back', left: 'Strafe left', right: 'Strafe right', jump: 'Jump, drop, glider', sprint: 'Sprint', use: 'Use, search, climb', reload: 'Reload', map: 'Big map', fire: 'Fire (left mouse too)', view: 'First/third person', crouch: 'Crouch, slide' }; // aim is the right mouse button
 const keyName = c => c === 'Space' ? 'Space' : c.replace(/^Key|^Digit/, '').replace(/(Left|Right)$/, ' $1');
 let rebinding = null, backTo = 'menu';
 function applyCfg() {
@@ -1859,27 +1894,27 @@ $('winMode').addEventListener('change', () => { const fs = !!(document.fullscree
 document.addEventListener('fullscreenchange', () => { $('winMode').value = document.fullscreenElement ? 'full' : 'window'; });
 $('invertY').addEventListener('change', () => { cfg.invertY = $('invertY').checked; cfgSave(); });
 $('quality').addEventListener('change', () => { qName = cfg.quality = $('quality').value; cfgSave(); });
-$('resetSettings').addEventListener('click', () => { cfg = { ...DEFAULT_CFG, keys: { ...DEFAULT_KEYS }, pad: { ...DEFAULT_PAD } }; qName = isTouch ? 'low' : 'high'; applyCfg(); });
+$('resetSettings').addEventListener('click', () => { cfg = { ...DEFAULT_CFG, keys: { ...DEFAULT_KEYS }, pad: { ...DEFAULT_PAD }, skin: cfg.skin }; qName = isTouch ? 'low' : 'high'; applyCfg(); });
 function openSettings(from) { backTo = from; $(from).classList.add('hide'); $('settings').classList.remove('hide'); }
 $('openSettings').addEventListener('click', () => openSettings('menu'));
 $('pauseSettings').addEventListener('click', () => openSettings('pause'));
 $('closeSettings').addEventListener('click', () => { rebinding = null; $('settings').classList.add('hide'); $(backTo).classList.remove('hide'); });
-function goHome() { for (const id of ['result', 'pause', 'online', 'settings']) $(id).classList.add('hide'); $('menu').classList.remove('hide'); showMenuStats(); }
+function goHome() { setTimeOfDay('day'); resetPose(player); for (const id of ['result', 'pause', 'online', 'settings']) $(id).classList.add('hide'); $('menu').classList.remove('hide'); showMenuStats(); }
 $('home').addEventListener('click', goHome);
-$('quit').addEventListener('click', () => { paused = false; endRaid('mia'); goHome(); });
-$('openOnline').addEventListener('click', netConnect);
+$('quit').addEventListener('click', () => { paused = false; endRaid('quit'); goHome(); });
+
 $('pname').value = localStorage.getItem('salvage-hour-name') || '';
 $('joinOnline').addEventListener('click', () => { const n = $('pname').value.trim() || 'Player'; try { localStorage.setItem('salvage-hour-name', n); } catch {} net.send({ t: 'hello', name: n }); $('joinOnline').disabled = true; });
 $('startOnline').addEventListener('click', () => net.send({ t: 'start' }));
 $('closeOnline').addEventListener('click', () => { const ws = net.ws; net.ws = null; ws?.close(); goHome(); });
 
 // ---------- closing zone: shrinks in stages and ends on the exfil ----------
-const ZONE = [[60, 40, 320, 1], [45, 35, 180, 2], [40, 30, 95, 4], [30, 25, 40, 7], [25, 25, 0, 10]]; // wait s, shrink s, end radius, damage per second outside
+const ZONE = [[60, 40, 320, 1], [45, 35, 180, 2], [40, 30, 95, 4], [30, 25, 40, 7], [25, 30, 0, 10]]; // wait s, shrink s, end radius, damage per second outside
 const zone = { stage: 0, t: 0, c: new V3(), r: 650, from: new V3(), fromR: 650, to: new V3(), toR: 650, centers: [], tick: 0 };
 const zoneMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 420, 96, 1, true), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 0.25, 2.2), transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
 zoneMesh.position.y = 160; zoneMesh.visible = false; scene.add(zoneMesh);
 function zoneStart(rand) {
-  const cs = []; let c = exfil.position.clone().setY(0);
+  const a0 = rand() * 6.283, cs = []; let c = new V3(Math.cos(a0), 0, Math.sin(a0)).multiplyScalar(rand() * 220); // the final circle
   for (let i = ZONE.length - 1; i >= 0; i--) { cs[i] = c.clone(); const room = (i ? ZONE[i - 1][2] : 650) - ZONE[i][2], a = rand() * 6.283, d = rand() * room * 0.8; c = c.clone().add(new V3(Math.cos(a) * d, 0, Math.sin(a) * d)); }
   Object.assign(zone, { stage: 0, t: 0, r: 650, fromR: 650, centers: cs, tick: 0 }); zone.c.set(0, 0, 0); zone.from.set(0, 0, 0); zone.to.copy(cs[0]); zone.toR = ZONE[0][2];
   zoneMesh.visible = true;
@@ -1926,7 +1961,7 @@ let fovNow = 0;
 function aimUpdate(dt) {
   const s = inv[sel], def = s?.kind === 'weapon' ? WEAPONS[s.id] : null;
   P.ads = lerp(P.ads || 0, input.ads && def && state === 'play' && P.reload <= 0 && !P.climb ? 1 : 0, 1 - Math.exp(-14 * dt));
-  const zoom = lerp(1, def?.scope || 1.35, P.ads), f = cfg.fov / zoom;
+  const zoom = lerp(1, def?.scope || 1.35, P.ads), f = cfg.fov / zoom + (P.sprintK || 0) * 6;
   if (Math.abs(f - fovNow) > 0.01) { fovNow = f; camera.fov = f; camera.updateProjectionMatrix(); }
   $('scope').classList.toggle('hide', !(def?.scope && P.ads > 0.9));
   return zoom;
@@ -1935,7 +1970,7 @@ function toggleView() { cfg.view = cfg.view === 'third' ? 'first' : 'third'; $('
 
 // ---------- controller (standard gamepad mapping) ----------
 const PAD_NAMES = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Back', 'Start', 'L3', 'R3', 'Up', 'Down', 'Left', 'Right'];
-const PAD_LABELS = { fire: 'Fire', ads: 'Aim', jump: 'Jump, drop, glider', use: 'Use, search, climb', reload: 'Reload', next: 'Next slot', prev: 'Previous slot', sprint: 'Sprint', view: 'First/third person', map: 'Big map', pause: 'Pause' };
+const PAD_LABELS = { fire: 'Fire', ads: 'Aim', jump: 'Jump, drop, glider', use: 'Use, search, climb', reload: 'Reload', crouch: 'Crouch, slide', next: 'Next slot', prev: 'Previous slot', sprint: 'Sprint', view: 'First/third person', map: 'Big map', pause: 'Pause' };
 let padPrev = [], padT = -9, padRebind = null;
 function pollPad(dt) {
   const gp = [...(navigator.getGamepads?.() || [])].find(Boolean); if (!gp) return;
@@ -1951,7 +1986,7 @@ function pollPad(dt) {
       input.jx = dz(gp.axes[0]); input.jy = dz(gp.axes[1]);
       look(dz(gp.axes[2]) * 950 * dt, dz(gp.axes[3]) * 950 * dt, 0.0022 * cfg.sens / (camera.fov < cfg.fov ? cfg.fov / camera.fov : 1));
       input.fire = now[K.fire]; if (edge('fire')) input.fireEdge = true;
-      input.ads = now[K.ads] || mouseAds; input.use = now[K.use];
+      input.ads = now[K.ads] || mouseAds; input.use = now[K.use]; if (edge('use')) input.useEdge = true; input.crouch = now[K.crouch];
       input.sprint = now[K.sprint] || Math.hypot(gp.axes[0], gp.axes[1]) > 0.95;
       if (edge('jump')) input.jump = true; if (edge('reload')) startReload();
       if (state === 'play' && edge('next')) select((sel + 1) % 5); if (state === 'play' && edge('prev')) select((sel + 4) % 5);
@@ -1975,6 +2010,74 @@ function botPuppets(list) {
     if (st === 4 && !r.dead) { r.dead = true; r.rig.visor.emissiveIntensity = 0; }
   }
 }
+
+// ---------- lobby: you (and your partner) in the street, a locker for colours, ready up ----------
+let partnerRig = null, readyT = 0;
+const LOBBY_A = -2.53, lobbyAt = (x, z) => new V3(x * Math.cos(LOBBY_A) + z * Math.sin(LOBBY_A), 0, -x * Math.sin(LOBBY_A) + z * Math.cos(LOBBY_A)); // camera looks away from the sun
+function resetPose(r) { r.hips.rotation.set(0, 0, 0); r.hips.position.y = 0.95; r.armR.rotation.set(-1.25, 0, 0); r.armL.rotation.set(-1.35, 0, 0.45); r.legL.rotation.x = r.legR.rotation.x = 0; }
+function lobbyScene(dt) {
+  const show = state === 'menu' && !$('menu').classList.contains('hide');
+  player.g.visible = show; glider.visible = false;
+  if (!show) { if (partnerRig) partnerRig.g.visible = false; const a = clock * 0.04; camera.position.set(Math.sin(a) * 150, 70, Math.cos(a) * 150); camera.lookAt(0, 10, 0); return; }
+  player.g.position.set(0, 0, 0); player.g.rotation.y = LOBBY_A + 0.3 + Math.sin(clock * 0.4) * 0.08; player.gun.visible = true;
+  player.hips.position.y = 0.95 + Math.sin(clock * 1.8) * 0.012; player.head.rotation.y = Math.sin(clock * 0.7) * 0.2;
+  if (cfg.mode === 'duo') {
+    if (!partnerRig) { partnerRig = makeHuman(0x5a4a3a, 0x9cc5a1, 0xe8dcc4, true); scene.add(partnerRig.g); }
+    partnerRig.g.visible = true; partnerRig.g.position.copy(lobbyAt(-1.5, -1)); partnerRig.g.rotation.y = LOBBY_A + 0.5; partnerRig.hips.position.y = 0.95 + Math.sin(clock * 1.8 + 1) * 0.012;
+  } else if (partnerRig) partnerRig.g.visible = false;
+  camera.position.copy(lobbyAt(-0.9 + Math.sin(clock * 0.15) * 0.15, 4.8)).setY(1.5); camera.lookAt(lobbyAt(-1.3, 0).setY(1.05));
+  if (readyT > 0 && (readyT -= dt) <= 0) startRaid();
+}
+function rebuildPlayer() {
+  scene.remove(player.g); player = makeHuman(cfg.skin.suit, cfg.skin.trim, cfg.skin.visor, true); player.g.add(glider); scene.add(player.g);
+}
+const SWATCH = { suit: ['#3b4a5c', '#4a3a2c', '#2f3b2c', '#5c3b3b', '#2b2b30', '#6b5a43', '#3c5a5a', '#e8dcc4'], trim: ['#c9b38f', '#9cc5a1', '#7fa8c9', '#c97f6b', '#8a7bb8', '#d9cf7a', '#e8dcc4', '#2b2622'], visor: ['#9cc5a1', '#66e0ff', '#ff6a5a', '#ffd36a', '#c48aff', '#ffffff', '#7affc8', '#ff9ad6'], gun: ['#1a1816', '#5b4a3a', '#c9b38f', '#3c4a3a', '#7a2f2f', '#2f3f5c', '#d8d2c6', '#6b5a8a'] };
+const SWATCH_NAMES = { suit: 'Suit', trim: 'Armour', visor: 'Visor', gun: 'Weapon finish' };
+function renderLocker() {
+  const L = $('locker'); L.innerHTML = '';
+  for (const k in SWATCH) {
+    const h = document.createElement('div'); h.className = 'lk'; const t = document.createElement('span'); t.textContent = SWATCH_NAMES[k]; h.append(t);
+    const row = document.createElement('div'); row.className = 'sw';
+    for (const c of SWATCH[k]) { const b = document.createElement('button'); b.type = 'button'; b.style.background = c; b.ariaLabel = `${SWATCH_NAMES[k]} ${c}`; b.classList.toggle('on', cfg.skin[k] === c); b.addEventListener('click', () => { cfg.skin[k] = c; cfgSave(); cloudSave(); if (k !== 'gun') rebuildPlayer(); renderLocker(); }); row.append(b); }
+    h.append(row); L.append(h);
+  }
+}
+function renderModes() {
+  for (const b of document.querySelectorAll('#modeSeg button')) b.classList.toggle('on', b.dataset.mode === cfg.mode);
+  for (const b of document.querySelectorAll('#netSeg button')) b.classList.toggle('on', b.dataset.net === (cfg.online ? 'online' : 'bots'));
+  $('modeHint').textContent = cfg.online ? 'Online matches are solo for now. Empty places are filled with bots after a minute.' : cfg.mode === 'duo' ? '15 teams of two. Your partner drops with you, follows you and fights beside you.' : '30 players, every one for themselves. Last one standing wins.';
+}
+document.querySelectorAll('#modeSeg button').forEach(b => b.addEventListener('click', () => { cfg.mode = b.dataset.mode; cfgSave(); renderModes(); }));
+document.querySelectorAll('#netSeg button').forEach(b => b.addEventListener('click', () => { cfg.online = b.dataset.net === 'online'; cfgSave(); renderModes(); }));
+renderLocker(); renderModes();
+
+// ---------- accounts: Supabase keeps your profile (guest login first, real login later) ----------
+// shortcut: credits and stats are written by the client; move rewards to a server function before anything can be bought
+const SUPA_URL = 'https://nnmsrdayahjwviubqgna.supabase.co', SUPA_KEY = 'sb_publishable_dg3uCuvlEvJ4kCccL4Supg_-YqcwtHe';
+const cloud = { db: null, uid: null };
+async function cloudInit() {
+  try {
+    const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1/+esm');
+    const db = createClient(SUPA_URL, SUPA_KEY);
+    let { data: { session } } = await db.auth.getSession();
+    if (!session) ({ data: { session } } = await db.auth.signInAnonymously());
+    if (!session) return;
+    cloud.db = db; cloud.uid = session.user.id;
+    const { data } = await db.from('profiles').select('*').eq('id', cloud.uid).maybeSingle();
+    if (data) { // the cloud copy wins where it is ahead
+      save.stash = Math.max(save.stash, data.credits); save.wins = Math.max(save.wins || 0, data.wins); save.kills = Math.max(save.kills || 0, data.kills); save.games = Math.max(save.games || 0, data.games);
+      if (data.skin?.suit) { cfg.skin = { ...cfg.skin, ...data.skin }; rebuildPlayer(); renderLocker(); }
+      if (data.name) $('pname').value = data.name;
+      store.set(save); showMenuStats();
+    }
+    cloudSave();
+  } catch (err) { console.warn('Profiles are offline:', err.message); } // the game works without them
+}
+function cloudSave() {
+  if (!cloud.db) return;
+  cloud.db.from('profiles').upsert({ id: cloud.uid, name: ($('pname').value || 'Player').slice(0, 16), skin: cfg.skin, credits: save.stash, wins: save.wins || 0, kills: save.kills || 0, games: save.games || 0, updated_at: new Date().toISOString() }).then(({ error }) => error && console.warn('Profile save failed:', error.message));
+}
+if (!window.claude) cloudInit(); // the artifact preview can't reach Supabase; the hosted build can
 
 showMenuStats();
 applyCfg();
