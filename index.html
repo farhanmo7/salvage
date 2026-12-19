@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Salvage Hour</title>
+<meta name="claude:search" content="Salvage Hour is a 3D extraction shooter that runs in the browser. You jump from a cargo aircraft, glide down into a town at dusk, search crates for loot of five rarity tiers, fight patrolling robot wardens and drones, and reach the green extraction flare before the eight-minute timer ends. It uses realistic PBR materials, sunset lighting, shadows, ambient occlusion and bloom, and plays with mouse and keyboard or touch controls.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--amber:#ffb340;--green:#5dff9b;--red:#ff4a3d;--ink:#f3eee6;--panel:rgba(14,12,11,.72)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#120f0d;color:var(--ink);font:16px/1.45 "Chakra Petch",system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#view{position:fixed;inset:0}
+#view canvas{display:block;width:100%;height:100%}
+.hide{display:none!important}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer}
+button:focus-visible,select:focus-visible{outline:2px solid var(--amber);outline-offset:3px}
+
+/* menu + results */
+.screen{position:fixed;inset:0;display:grid;place-items:safe center;overflow-y:auto;padding:max(16px,env(safe-area-inset-top)) 16px 16px;background:linear-gradient(180deg,rgba(18,15,13,0) 30%,rgba(18,15,13,.85) 100%)}
+.card{width:min(520px,100%);background:var(--panel);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:24px}
+h1{font-size:clamp(36px,8vw,52px);line-height:1.05;margin:0 0 6px;font-weight:700;color:var(--amber)}
+.card p{margin:0 0 14px;color:#d9d0c4}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.stat{flex:1 1 120px;background:rgba(255,255,255,.05);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font-size:24px;color:var(--ink)}
+.stat span{font-size:13px;color:#b8ad9f}
+.go{width:100%;min-height:52px;border:0;border-radius:10px;background:var(--amber);color:#1b1208;font-weight:700;font-size:20px}
+.go:hover{filter:brightness(1.08)}
+.go:disabled{opacity:.5;cursor:wait}
+.fs{width:100%;min-height:44px;margin-top:10px;border:1px solid rgba(255,255,255,.25);border-radius:10px;background:transparent;font-size:16px}
+.hud-fs{position:fixed;left:16px;top:max(16px,env(safe-area-inset-top));width:44px;height:44px;margin:0;padding:0;font-size:22px;background:rgba(20,16,13,.5);z-index:5}
+.touchdev .hud-fs{left:144px}
+label.q{display:flex;gap:10px;align-items:center;font-size:15px;color:#d9d0c4}
+select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322b;border-radius:8px;padding:0 10px}
+.keys{font-size:13px;color:#a99d8f;margin-top:14px}
+.two{flex-wrap:nowrap}.two>*{flex:1;margin-top:0}
+.wide{width:min(640px,100%);max-height:calc(100vh - 32px);display:flex;flex-direction:column}
+.set{overflow-y:auto;padding-right:6px}
+.set h2{font-size:18px;margin:16px 0 6px;color:var(--amber)}
+.set label{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;margin:8px 0;font-size:15px}
+.set label input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--amber);min-height:28px}
+.set label.check{display:flex;gap:10px}.set input[type=checkbox]{width:22px;height:22px;accent-color:var(--amber)}
+.set output{color:#d9d0c4}.hint{font-size:13px;color:#a99d8f}
+#binds,#padBinds{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:center}
+#binds button,#padBinds button{min-width:110px;min-height:40px;border-radius:8px;border:1px solid #3a322b;background:#221d19;font-size:15px}
+#binds button.wait,#padBinds button.wait{border-color:var(--amber);color:var(--amber)}
+#pname{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322b;border-radius:8px;padding:0 10px;color:inherit;font-family:inherit}
+#alive{font-size:15px;color:#d9d0c4;text-shadow:0 1px 4px #000}
+#hud{zoom:var(--hud,1)}
+#scope{position:fixed;inset:0;pointer-events:none;z-index:1;background:radial-gradient(circle at center,transparent 0 30vmin,#000 30.4vmin),linear-gradient(#000c,#000c) center/1px 60vmin no-repeat,linear-gradient(#000c,#000c) center/60vmin 1px no-repeat}
+.loot{list-style:none;margin:10px 0;padding:0;max-height:30vh;overflow:auto}
+.loot li{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.07)}
+
+/* hud */
+#hud{position:fixed;inset:0;pointer-events:none}
+#cross{position:absolute;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%)}
+#cross i{position:absolute;background:rgba(255,255,255,.85);box-shadow:0 0 2px #000}
+#cross i:nth-child(1){left:10px;top:0;width:2px;height:7px}#cross i:nth-child(2){left:10px;bottom:0;width:2px;height:7px}
+#cross i:nth-child(3){top:10px;left:0;height:2px;width:7px}#cross i:nth-child(4){top:10px;right:0;height:2px;width:7px}
+#hitm{position:absolute;left:50%;top:50%;width:30px;height:30px;transform:translate(-50%,-50%) rotate(45deg);opacity:0;border:2px solid #fff;border-radius:2px;transition:opacity .12s}
+#top{position:absolute;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);text-align:center}
+#timer{font-size:30px;font-weight:700;letter-spacing:1px;text-shadow:0 2px 6px #000}
+#timer.low{color:var(--red)}
+#loot{font-size:15px;color:var(--amber);text-shadow:0 1px 4px #000}
+#bl{position:absolute;left:16px;bottom:16px;width:220px}
+#hpbar,#hpbar2{height:10px;background:rgba(0,0,0,.5);border-radius:5px;overflow:hidden;margin:4px 0 8px}
+#shfill{height:100%;width:0;background:linear-gradient(90deg,#2f7dff,#7fd0ff)}
+#hpfill{height:100%;width:100%;background:linear-gradient(90deg,#ff6a3d,#ffd36a)}
+#br{position:absolute;right:16px;bottom:16px;text-align:right;text-shadow:0 2px 6px #000}
+#ammo{font-size:34px;font-weight:700;line-height:1}
+#ammo small{font-size:18px;color:#b8ad9f}
+#held{font-size:14px;color:#d9d0c4}
+#inv{display:flex;gap:6px;margin-top:8px;pointer-events:auto}
+.slot{position:relative;width:58px;height:58px;border-radius:10px;border:2px solid rgba(255,255,255,.18);background:rgba(14,12,11,.65);display:grid;place-items:center;align-content:center;padding:0}
+.slot.on{outline:2px solid #fff;outline-offset:2px;background:rgba(40,34,28,.85)}
+.slot i{position:absolute;left:5px;top:2px;font-style:normal;font-size:11px;color:#a99d8f}
+.slot b{font-size:15px;line-height:1}.slot small{font-size:12px;color:#d9d0c4}
+.dmg{position:absolute;transform:translate(-50%,-50%);font-weight:700;font-size:26px;text-shadow:0 2px 0 #000,0 0 6px rgba(0,0,0,.8);pointer-events:none;white-space:nowrap}
+#prompt{position:absolute;left:50%;top:60%;transform:translateX(-50%);background:var(--panel);padding:8px 14px;border-radius:8px;font-size:15px;text-align:center}
+#pbar{height:4px;background:rgba(255,255,255,.15);margin-top:6px;border-radius:2px;overflow:hidden}
+#pfill{height:100%;width:0;background:var(--amber)}
+#exfil{position:absolute;transform:translate(-50%,-50%);color:var(--green);font-size:14px;font-weight:700;text-align:center;text-shadow:0 1px 4px #000;white-space:nowrap}
+#exfil::before{content:"";display:block;width:14px;height:14px;margin:0 auto 2px;border:2px solid var(--green);transform:rotate(45deg)}
+#toasts{position:absolute;right:16px;top:max(16px,env(safe-area-inset-top));display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+#toasts div{background:var(--panel);padding:6px 12px;border-radius:8px;font-size:14px;animation:t 3.2s forwards}
+@keyframes t{0%{opacity:0;transform:translateX(20px)}8%,80%{opacity:1;transform:none}100%{opacity:0}}
+#banner{position:absolute;left:50%;top:22%;transform:translateX(-50%);font-size:22px;font-weight:700;color:var(--green);text-shadow:0 2px 8px #000;text-align:center}
+#pause{pointer-events:auto}
+#alt{position:absolute;left:50%;top:calc(22% + 40px);transform:translateX(-50%);font-size:16px;text-shadow:0 1px 4px #000}
+#map{position:absolute;right:16px;top:max(16px,env(safe-area-inset-top));width:180px;height:180px;border-radius:12px;border:1px solid rgba(255,255,255,.2);pointer-events:auto;cursor:pointer;box-shadow:0 4px 16px rgba(0,0,0,.4)}
+#map.big{width:min(80vh,90vw);height:min(80vh,90vw);right:auto;left:50%;top:50%;transform:translate(-50%,-50%)}
+#toasts{top:210px!important}
+
+/* touch */
+#touch{position:fixed;inset:0;pointer-events:none}
+#touch .zone{position:absolute;pointer-events:auto}
+#stick{left:0;bottom:0;width:45%;height:60%}
+#look{right:0;top:0;width:55%;height:100%}
+#knob{position:absolute;width:110px;height:110px;margin:-55px 0 0 -55px;border-radius:50%;border:2px solid rgba(255,255,255,.35);display:none}
+#knob i{position:absolute;left:35px;top:35px;width:40px;height:40px;border-radius:50%;background:rgba(255,255,255,.45)}
+.tb{position:absolute;pointer-events:auto;border-radius:50%;border:2px solid rgba(255,255,255,.4);background:rgba(20,16,13,.45);font-weight:700;font-size:14px;display:grid;place-items:center}
+#bFire{right:28px;bottom:120px;width:84px;height:84px;border-color:var(--amber)}
+#bUse{right:128px;bottom:60px;width:64px;height:64px}
+#bRel{right:40px;bottom:30px;width:56px;height:56px;font-size:12px}
+#bJump{right:132px;bottom:150px;width:56px;height:56px;font-size:12px}
+.touchdev #bl{bottom:auto;top:150px;width:120px}
+.touchdev #map:not(.big){width:120px;height:120px;left:16px;right:auto}
+.touchdev #br{bottom:auto;top:max(16px,env(safe-area-inset-top));right:16px}
+.touchdev #inv{position:fixed;left:50%;bottom:12px;transform:translateX(-50%)}
+.touchdev .slot{width:50px;height:50px}
+.touchdev #toasts{top:130px!important}
+#load{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);font-size:14px;color:#b8ad9f}
+@media (max-height:520px){.card{padding:16px}.card h1{font-size:32px}.card p{font-size:14px;margin-bottom:6px}.row{margin:8px 0}.stat b{font-size:18px}.keys{display:none}}
+@media (prefers-reduced-motion:reduce){#toasts div{animation:none}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<div id="view"></div>
+
+<button class="fs hud-fs hide" id="fsHud" type="button" aria-label="Full screen">⛶</button>
+<div id="scope" class="hide"></div>
+<div id="hud" class="hide">
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <div id="hitm"></div>
+  <div id="top"><div id="timer">5:00</div><div id="loot">Carrying 0 cr</div><div id="alive"></div></div>
+  <div id="exfil">EXFIL</div>
+  <div id="banner"></div>
+  <div id="alt"></div>
+  <canvas id="map" width="400" height="400" aria-label="Map"></canvas>
+  <div id="prompt" class="hide"><span id="ptext">Hold E to search</span><div id="pbar"><div id="pfill"></div></div></div>
+  <div id="bl">Shield <span id="shv">0</span><div id="hpbar" class="sh"><div id="shfill"></div></div>Health <span id="hpv">100</span><div id="hpbar2"><div id="hpfill"></div></div></div>
+  <div id="br"><div id="held">Empty hands</div><div id="ammo">30 <small>/ 90</small></div><div id="kills">0 kills</div><div id="inv"></div></div>
+  <div id="toasts"></div>
+</div>
+
+<div id="touch" class="hide">
+  <div id="stick" class="zone"></div>
+  <div id="look" class="zone"></div>
+  <div id="knob"><i></i></div>
+  <button class="tb" id="bFire" aria-label="Fire">FIRE</button>
+  <button class="tb" id="bUse" aria-label="Search crate">USE</button>
+  <button class="tb" id="bRel" aria-label="Reload">RELOAD</button>
+  <button class="tb" id="bJump" aria-label="Jump">JUMP</button>
+</div>
+
+<div id="menu" class="screen">
+  <div class="card">
+    <h1>Salvage Hour</h1>
+    <p>Twenty drop in, everyone starts with a pistol. Loot Ashford, fight whoever you meet, and reach the green flare before the eight minutes run out, or be the last one standing. Die and you lose everything you carry.</p>
+    <div class="row">
+      <div class="stat"><b id="mStash">0 cr</b><span>Stash</span></div>
+      <div class="stat"><b id="mBest">0 cr</b><span>Best raid</span></div>
+      <div class="stat"><b id="mWins">0</b><span>Wins</span></div>
+    </div>
+    <button class="go" id="play">Solo · 30 players</button>
+    <div class="row two">
+      <button class="fs" id="openOnline" type="button">Online</button>
+      <button class="fs" id="openSettings" type="button">Settings</button>
+    </div>
+    <button class="fs" id="fsMenu" type="button">Full screen</button>
+    <div class="keys" id="keys"></div>
+  </div>
+</div>
+
+<div id="settings" class="screen hide">
+  <div class="card wide">
+    <h1>Settings</h1>
+    <div class="set">
+      <h2>Controls</h2>
+      <label>Mouse sensitivity <output id="o-sens"></output><input type="range" id="sens" min="0.2" max="3" step="0.05"></label>
+      <label>Touch look sensitivity <output id="o-tsens"></output><input type="range" id="tsens" min="0.2" max="3" step="0.05"></label>
+      <label class="check"><input type="checkbox" id="invertY"> Invert vertical look</label>
+      <label>Camera <select id="view"><option value="third">Third person</option><option value="first">First person</option></select></label>
+      <label>Field of view <output id="o-fov"></output><input type="range" id="fov" min="60" max="100" step="1"></label>
+      <h2>Audio</h2>
+      <label>Master volume <output id="o-master"></output><input type="range" id="master" min="0" max="1" step="0.05"></label>
+      <label>Music <output id="o-music"></output><input type="range" id="music" min="0" max="1" step="0.05"></label>
+      <label>Sound effects <output id="o-sfx"></output><input type="range" id="sfxv" min="0" max="1" step="0.05"></label>
+      <h2>Display</h2>
+      <label>HUD size <output id="o-hud"></output><input type="range" id="hudScale" min="0.7" max="1.4" step="0.05"></label>
+      <label>Graphics
+        <select id="quality"><option value="high">High: AO, bloom, soft shadows</option><option value="medium">Medium</option><option value="low">Low, for phones</option></select>
+      </label>
+      <label>Frame rate limit <select id="fpsCap"><option value="0">Unlimited</option><option value="144">144</option><option value="120">120</option><option value="60">60</option><option value="30">30</option></select></label>
+      <label>Window <select id="winMode"><option value="window">Windowed</option><option value="full">Full screen</option></select></label>
+      <h2>Keybinds</h2>
+      <p class="hint">Click a key, then press the new one. Esc cancels.</p>
+      <div id="binds"></div>
+      <h2>Controller</h2>
+      <p class="hint" id="padStatus">Plug in a controller and press any button. Click an action, then press the new button.</p>
+      <div id="binds2"><div id="padBinds" class="binds"></div></div>
+    </div>
+    <div class="row two">
+      <button class="fs" id="resetSettings" type="button">Reset to defaults</button>
+      <button class="go" id="closeSettings" type="button">Done</button>
+    </div>
+  </div>
+</div>
+
+<div id="online" class="screen hide">
+  <div class="card">
+    <h1>Online</h1>
+    <p id="netStatus">Checking for the game server…</p>
+    <label class="q" for="pname">Name <input id="pname" maxlength="16" autocomplete="nickname"></label>
+    <ul class="loot" id="lobby"></ul>
+    <button class="go" id="joinOnline" type="button" disabled>Join lobby</button>
+    <button class="fs hide" id="startOnline" type="button">Start the match now</button>
+    <button class="fs" id="closeOnline" type="button">Back</button>
+  </div>
+</div>
+
+<div id="result" class="screen hide">
+  <div class="card">
+    <h1 id="rTitle">Extracted</h1>
+    <p id="rSub"></p>
+    <ul class="loot" id="rLoot"></ul>
+    <div class="row">
+      <div class="stat"><b id="rVal">0 cr</b><span>Secured this raid</span></div>
+      <div class="stat"><b id="rStash">0 cr</b><span>Stash</span></div>
+    </div>
+    <button class="go" id="again">Drop again</button>
+    <button class="fs" id="home" type="button">Home</button>
+  </div>
+</div>
+
+<div id="pause" class="screen hide"><div class="card"><h1>Paused</h1><p id="pauseText">The raid clock is stopped.</p><button class="go" id="resume">Resume</button><button class="fs" id="pauseSettings" type="button">Settings</button><button class="fs" id="quit" type="button">Leave raid</button></div></div>
+
+<div id="load">Building the town…</div>
+<script type="module" src="main.js"></script>
+</body>
+</html>

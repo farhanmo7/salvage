@@ -1,0 +1,8 @@
+# Render free web service: serves the game and the multiplayer server from one URL.
+services:
+  - type: web
+    name: salvage-hour
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
