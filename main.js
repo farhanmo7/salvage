@@ -49,7 +49,7 @@ $('view').appendChild(renderer.domElement);
 const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.05, 1500);
+const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.12, 1500); // a near plane this far out keeps distant walls from z-fighting
 scene.add(camera);
 
 // ---------- seeded noise + procedural PBR textures ----------
@@ -171,7 +171,7 @@ const facadeFn = (style, seed) => { // 12 m tile: 4 window bays by 4 floors of 3
     const bx = u * 4, by = v * 4, bi = Math.floor(bx), fi = Math.floor(by), fx = bx - bi, fy = by - fi;
     const fine = fbm(N2, u, v, 3, 64), big = fbm(N1, u, v, 4, 4);
     const wx0 = glassy ? 0.03 : 0.22, wx1 = 1 - wx0, wy0 = glassy ? 0.05 : 0.24, wy1 = glassy ? 0.93 : 0.78;
-    const inWin = fx > wx0 && fx < wx1 && fy > wy0 && fy < wy1;
+    const inWin = glassy && fx > wx0 && fx < wx1 && fy > wy0 && fy < wy1;
     if (inWin) {
       if (glassy && Math.abs(fx - 0.5) < 0.008) return [0.5, 0.14, 0.14, 0.15, 0.35, 0.9]; // mullion
       const lit = hash2(bi, fi, seed) < 0.26, blind = hash2(bi, fi, seed + 9) < 0.4 && fy < wy0 + (wy1 - wy0) * 0.45;
@@ -180,7 +180,7 @@ const facadeFn = (style, seed) => { // 12 m tile: 4 window bays by 4 floors of 3
       const g = 0.03 + 0.02 * fine;
       return [0.1, g, g * 1.1, g * 1.3, 0.04, 0];
     }
-    if (fx > wx0 - 0.03 && fx < wx1 + 0.03 && fy > wy0 - 0.03 && fy < wy1 + 0.06) return [0.75, 0.13, 0.13, 0.14, 0.4, 0.7]; // frame and sill
+    if (glassy && fx > wx0 - 0.03 && fx < wx1 + 0.03 && fy > wy0 - 0.03 && fy < wy1 + 0.06) return [0.75, 0.13, 0.13, 0.14, 0.4, 0.7]; // frame and sill
     let [r, g, b] = wall, h = 0.6, rough = 0.85;
     if (style === 'brick') {
       const rowf = v * 12 * 14, row = Math.floor(rowf), bu = u * 12 * 4.3 + (row % 2) * 0.5;
@@ -244,10 +244,12 @@ const TOD = {
   night: { phi: 55, sky: [0.6, 0.15, 0.001, 0.5], sun: [0xa8bcff, 1.1], fog: [0x1a2232, 0.0024], exp: 1.05, env: 0.38, hemi: [0x5a6e9a, 0x1c1812, 0.75], night: 1 },
 };
 let tod = TOD.sunset, lastSkyPhi = -1;
+let litGlass = null; // lit windows glow at night
 function setTimeOfDay(name) {
   tod = TOD[name] || TOD.sunset;
   sunDir.setFromSphericalCoords(1, THREE.MathUtils.degToRad(tod.phi), THREE.MathUtils.degToRad(215));
   const [tu, ra, mc, mg] = tod.sky; su.turbidity.value = tu; su.rayleigh.value = ra; su.mieCoefficient.value = mc; su.mieDirectionalG.value = mg;
+  if (litGlass) litGlass.emissiveIntensity = tod.night ? 2.2 : 0.12;
   su.sunPosition.value.copy(sunDir); if (tod.night) su.sunPosition.value.set(sunDir.x, -0.08, sunDir.z); // a dark sky; the light becomes moonlight
   sun.color.set(tod.sun[0]); sun.intensity = tod.sun[1]; scene.fog.color.set(tod.fog[0]);
   hemi.color.set(tod.hemi[0]); hemi.groundColor.set(tod.hemi[1]); hemi.intensity = tod.hemi[2];
@@ -312,12 +314,36 @@ function shell(cx, cz, w, d, h, mat, doors, y0 = 0.15, roof = true) {
 }
 function tower(x, z, w, d, h, mat, rand) { // solid building with roof, roof clutter and sometimes a ladder
   addBox(x, z, w, d, h, mat, 0.15, 12);
+  if (mat !== M.facades[3]) facadeDetail(x, z, w, d, h, rand);
   const top = 0.15 + h;
   addBox(x, z, w + 0.4, d + 0.4, 0.4, M.roof, top, 4);
   for (let i = 0; i < 1 + rand() * 3; i++) addBox(x + (rand() - 0.5) * (w - 4), z + (rand() - 0.5) * (d - 4), 1.6, 1.2, 1.1, M.gunmetal, top + 0.4, 1);
   if (rand() < 0.75) {
     ladder(x + w / 2, z + (rand() - 0.5) * (d - 3), top + 0.4, 1, 0);
     spawnPts.loot.push({ p: new V3(x - 1, top + 0.4, z), tier: 0.45, crate: true }); // roof stash: better loot, harder to reach
+  }
+}
+// real windows: recessed reflective glass in a frame, a stone sill and lintel, ledges between floors
+const plainBox = (w, h, d, x, y, z, m) => addGeo(new THREE.BoxGeometry(w, h, d).translate(x, y, z), m, false);
+function facadeDetail(x, z, w, d, h, rand) {
+  M.winGlass ||= new THREE.MeshStandardMaterial({ color: 0x1c252c, metalness: 0.85, roughness: 0.07 });
+  litGlass = M.litGlass ||= new THREE.MeshStandardMaterial({ color: 0x3a3226, metalness: 0.2, roughness: 0.2, emissive: 0xffc98a, emissiveIntensity: 0.15 });
+  M.frame ||= new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.55 });
+  M.stone ||= new THREE.MeshStandardMaterial({ color: 0x9a948a, roughness: 0.8 });
+  const floors = Math.floor((h - 0.6) / 3);
+  for (const [nx, nz, len] of [[0, 1, w], [0, -1, w], [1, 0, d], [-1, 0, d]]) {
+    const fx = x + nx * w / 2, fz = z + nz * d / 2, bays = Math.max(1, Math.floor(len / 3)), tx = nz ? 1 : 0, tz = nx ? 1 : 0; // face centre, along-wall axis
+    const P = (a, out, y, bw, bh, bd, m) => plainBox(tx ? bw : bd, bh, tx ? bd : bw, fx + tx * a + nx * out, y, fz + tz * a + nz * out, m);
+    for (let f = 0; f < floors; f++) {
+      const y0 = 0.15 + f * 3;
+      if (f > 0) P(0, 0.08, y0, len + 0.16, 0.16, 0.16, M.stone); // floor ledge
+      for (let b = 0; b < bays; b++) {
+        const a = (b - (bays - 1) / 2) * (len / bays), wy = y0 + 0.9, ww = 1.3, wh = 1.65;
+        P(a, 0.02, wy + wh / 2, ww, wh, 0.04, hash2(x + a, z + f, nx + nz * 3) < 0.28 ? M.litGlass : M.winGlass);
+        P(a, 0.07, wy + wh / 2, 0.07, wh, 0.14, M.frame); P(a - ww / 2, 0.07, wy + wh / 2, 0.08, wh + 0.08, 0.14, M.frame); P(a + ww / 2, 0.07, wy + wh / 2, 0.08, wh + 0.08, 0.14, M.frame);
+        P(a, 0.07, wy + wh, ww + 0.08, 0.08, 0.14, M.frame); P(a, 0.11, wy - 0.05, ww + 0.3, 0.1, 0.22, M.stone); P(a, 0.06, wy + wh + 0.16, ww + 0.36, 0.22, 0.12, M.stone);
+      }
+    }
   }
 }
 function ladder(x, z, top, nx, nz) {
@@ -1017,7 +1043,7 @@ let composer, lensPass;
 function buildComposer(q) {
   composer?.dispose();
   renderer.setPixelRatio(q.pr);
-  composer = new EffectComposer(renderer);
+  composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * q.pr, innerHeight * q.pr, { samples: q.aa ? 4 : 0, type: THREE.HalfFloatType })); // MSAA: edges stop crawling
   composer.setPixelRatio(q.pr);
   composer.addPass(new RenderPass(scene, camera));
   if (q.ao) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1, scale: 1.2 }); ao.blendIntensity = 0.9; composer.addPass(ao); }
