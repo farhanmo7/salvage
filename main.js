@@ -878,21 +878,63 @@ function buildGun(slot) { // the item in hand: a weapon model, a heal or shield 
   muzzle.position.copy(gunParts(gun, slot)); gun.add(muzzle);
   skinGun.color.set(cfg.skin.gun); for (const c of gun.children) if (c.material === M.gunmetal) c.material = skinGun;
 }
+// weapon models: side profiles extruded to thickness, lathed scopes and barrels, rails with teeth
+const gunPoly = new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.75, metalness: 0.05 });
 function gunParts(gun, slot) { // builds the weapon model into a group; returns the muzzle position
-  const part = (w, h, d, x, y, z, m = M.gunmetal) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.set(x, y, z); p.castShadow = true; gun.add(p); return p; };
   const def = WEAPONS[slot.id], kind = def.type, [bw, bh, L] = def.shape, hi = GUN_TYPES[kind].ids[1] === slot.id;
-  part(bw, bh, L, 0, 0, 0);
-  part(bw * 0.7, 0.05, L * 0.45, 0, bh / 2 + 0.02, -0.02);
-  if (kind !== 'pistol') part(0.045, kind === 'smg' ? 0.18 : 0.13, 0.07, 0, -0.1, -L * 0.15).rotation.x = 0.25;
-  part(0.05, 0.11, 0.05, 0, -0.08, L * 0.3).rotation.x = -0.3;
-  if (def.scope) { const sc = new THREE.Mesh(new THREE.CylinderGeometry(0.025 + def.scope * 0.003, 0.03, 0.14 + def.scope * 0.03, 12), M.gunmetal); sc.rotation.x = Math.PI / 2; sc.position.set(0, bh / 2 + 0.07, -0.03); gun.add(sc); }
-  if (kind === 'sniper' || kind === 'ar') part(bw * 0.8, bh * 1.1, L * 0.28, 0, -0.01, L * 0.6, hi ? M.crateMat : M.gunmetal); // stock
-  if (hi) part(bw * 1.05, 0.03, L * 0.5, 0, -bh / 2 - 0.015, -L * 0.15, tierMats[slot.t]); // accent rail on the top-tier model
-  if (kind === 'shotgun') part(0.05, 0.05, L * 0.5, 0, -bh / 2 - 0.02, -L * 0.3, M.crateMat);
-  part(0.012, 0.012, L * 0.6, bw / 2 + 0.002, 0.01, -0.03, tierMats[slot.t]);
-  const bl = L * 0.6, barrel = new THREE.Mesh(new THREE.CylinderGeometry(kind === 'shotgun' ? 0.022 : 0.014, kind === 'shotgun' ? 0.024 : 0.016, bl, 12), M.gunmetal);
-  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.012, -L / 2 - bl / 2 + 0.04); gun.add(barrel);
-  return new V3(0, 0.012, -L / 2 - bl);
+  const add = (geo, m, x = 0, y = 0, z = 0) => { const p = new THREE.Mesh(geo, m); p.position.set(x, y, z); p.castShadow = true; gun.add(p); return p; };
+  // profile: [[u, v], ...] with u forward (towards the muzzle) and v up, extruded across width w
+  const prof = (pts, w, m = M.gunmetal, bev = 0.004, holes = []) => {
+    const sh = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, v)));
+    for (const h of holes) sh.holes.push(new THREE.Path(h.map(([u, v]) => new THREE.Vector2(u, v))));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: w - bev * 2, bevelEnabled: bev > 0, bevelThickness: bev, bevelSize: bev, bevelSegments: 2, curveSegments: 6 });
+    g.translate(0, 0, -(w - bev * 2) / 2).rotateY(Math.PI / 2); return add(g, m); // u -> -z (forward)
+  };
+  const tube = (r0, r1, len, z, y = 0.012, m = M.gunmetal, seg = 16) => add(new THREE.CylinderGeometry(r1, r0, len, seg).rotateX(-Math.PI / 2), m, 0, y, z);
+  const r = L / 2, top = bh / 2;
+  if (kind === 'pistol') {
+    prof([[-r, -0.01], [r, -0.01], [r, top], [-r + 0.01, top], [-r, top - 0.01]], bw, M.gunmetal, 0.005); // slide
+    for (let k = 0; k < 6; k++) add(new THREE.BoxGeometry(bw + 0.004, bh * 0.5, 0.004), gunPoly, 0, top * 0.45, r * 0.75 - k * 0.009); // slide serrations
+    prof([[-r * 0.95, -0.01], [r * 0.85, -0.01], [r * 0.85, -0.03], [-r * 0.2, -0.03], [-r * 0.55, -0.13], [-r * 1.05, -0.12], [-r * 0.9, -0.03]], bw * 0.92, gunPoly, 0.006); // frame and grip
+    add(new THREE.TorusGeometry(0.022, 0.004, 6, 14, Math.PI).rotateY(Math.PI / 2).rotateX(Math.PI), gunPoly, 0, -0.03, -r * 0.05); // trigger guard
+  } else {
+    // receiver with an ejection port, pistol grip, magazine
+    prof([[-r, -top], [r, -top], [r, top * 0.6], [r * 0.8, top], [-r * 0.9, top], [-r, top * 0.6]], bw, M.gunmetal, 0.005, [[[r * 0.1, top * 0.1], [r * 0.45, top * 0.1], [r * 0.45, top * 0.55], [r * 0.1, top * 0.55]]]);
+    prof([[-r * 0.55, -top], [-r * 0.2, -top], [-r * 0.32, -top - 0.12], [-r * 0.62, -top - 0.11]], bw * 0.85, gunPoly, 0.006); // grip
+    if (kind !== 'shotgun') {
+      const mh = kind === 'smg' ? 0.2 : 0.17, curve = kind === 'ar' ? 0.06 : 0.02;
+      prof([[r * 0.05, -top], [r * 0.35, -top], [r * 0.35 + curve, -top - mh], [r * 0.08 + curve, -top - mh * 0.95]], bw * 0.7, gunPoly, 0.004); // magazine
+    }
+    // handguard with vent slots
+    const hgL = L * (kind === 'smg' ? 0.35 : 0.55), hz = -r - hgL / 2;
+    const slots = []; for (let k = 0; k < 4; k++) { const u0 = -hgL / 2 + 0.03 + k * hgL / 4.5; slots.push([[u0, -0.004], [u0 + hgL / 9, -0.004], [u0 + hgL / 9, 0.012], [u0, 0.012]]); }
+    prof([[-hgL / 2, -top * 0.8], [hgL / 2, -top * 0.8], [hgL / 2, top * 0.8], [-hgL / 2, top * 0.8]], bw * 0.95, kind === 'shotgun' ? gunPoly : M.gunmetal, 0.008, kind === 'shotgun' ? [] : slots).position.z = hz;
+    if (kind === 'shotgun') { for (let k = 0; k < 7; k++) add(new THREE.BoxGeometry(bw + 0.006, bh * 1.65, 0.006), gunPoly, 0, -0.005, hz + hgL / 2 - 0.02 - k * hgL / 7.5); tube(0.016, 0.016, L * 0.9, -r - L * 0.4, -0.03); } // pump grooves, tube magazine
+    // stock
+    if (kind === 'ar' || kind === 'sniper') prof([[r, top * 0.5], [r + L * 0.42, top * 0.2], [r + L * 0.45, -top * 1.6], [r + L * 0.36, -top * 1.6], [r, -top * 0.6]], bw * 0.85, hi ? M.crateMat : gunPoly, 0.006, kind === 'ar' ? [[[r + L * 0.08, -top * 0.1], [r + L * 0.3, top * 0.05], [r + L * 0.3, -top * 0.9], [r + L * 0.08, -top * 0.5]]] : []);
+    else if (kind === 'smg') prof([[r, 0.005], [r + L * 0.35, 0.0], [r + L * 0.36, -top * 1.3], [r + L * 0.32, -top * 1.3], [r + L * 0.3, -0.01], [r, -0.01]], bw * 0.5, gunPoly, 0.003);
+    else prof([[r, top * 0.4], [r + L * 0.35, top * 0.1], [r + L * 0.4, -top * 1.7], [r + L * 0.3, -top * 1.6], [r, -top * 0.8]], bw * 0.85, M.crateMat, 0.008); // wooden shotgun stock
+    // top rail with teeth
+    add(new THREE.BoxGeometry(bw * 0.55, 0.008, L * 0.8), M.gunmetal, 0, top + 0.004, -r * 0.2);
+    for (let k = 0; k < 12; k++) add(new THREE.BoxGeometry(bw * 0.62, 0.006, 0.008), M.gunmetal, 0, top + 0.01, r * 0.55 - k * L * 0.065);
+  }
+  if (def.scope) { // lathed scope: bells front and back, turret on top
+    const sr = 0.016 + def.scope * 0.002, sl = 0.16 + def.scope * 0.025, pts = [[0.001, 0], [sr * 1.5, 0], [sr * 1.5, 0.03], [sr, 0.05], [sr, sl - 0.06], [sr * 1.8, sl - 0.02], [sr * 1.8, sl], [0.001, sl]].map(([x, y]) => new THREE.Vector2(x, y));
+    add(new THREE.LatheGeometry(pts, 18).translate(0, -sl / 2, 0).rotateX(-Math.PI / 2), M.gunmetal, 0, top + sr * 1.8 + 0.012, -0.02);
+    add(new THREE.CylinderGeometry(sr * 0.6, sr * 0.6, sr * 1.6, 10), M.gunmetal, 0, top + sr * 2.8 + 0.012, -0.02);
+    for (const z of [0.03, -0.07]) add(new THREE.BoxGeometry(bw * 0.6, sr * 1.6, 0.012), M.gunmetal, 0, top + sr * 0.9 + 0.006, z);
+  } else if (kind !== 'pistol') add(new THREE.BoxGeometry(0.008, 0.03, 0.01), M.gunmetal, 0, top + 0.02, -r * 0.9); // front sight
+  if (hi) add(new THREE.BoxGeometry(bw * 1.04, 0.012, L * 0.35), tierMats[slot.t], 0, -top * 0.3, -r * 0.2); // tier accent stripe
+  add(new THREE.BoxGeometry(0.004, 0.012, L * 0.4), tierMats[slot.t], bw / 2 + 0.003, 0, -r * 0.1);
+  // barrel and muzzle device
+  const thick = kind === 'shotgun' ? 0.02 : kind === 'sniper' ? 0.016 : 0.013, bl = kind === 'pistol' ? 0.02 : L * (kind === 'sniper' ? 0.9 : 0.55), bz = -r - (kind === 'pistol' ? 0 : L * (kind === 'smg' ? 0.35 : 0.55)) * 0.6;
+  tube(thick, thick * 0.92, bl, bz - bl / 2);
+  if (kind !== 'pistol') tube(thick * 1.5, thick * 1.5, 0.045, bz - bl - 0.02);
+  // merge per material: a gun is ~40 parts, floor loot would cost thousands of draw calls otherwise
+  const byMat = new Map();
+  for (const c of [...gun.children]) { if (!c.isMesh) continue; c.updateMatrix(); const g = c.geometry.index ? c.geometry.toNonIndexed() : c.geometry.clone(); g.applyMatrix4(c.matrix); if (!byMat.has(c.material)) byMat.set(c.material, []); byMat.get(c.material).push(g); gun.remove(c); }
+  for (const [m, list] of byMat) { const keep = ['position', 'normal', 'uv']; for (const g of list) for (const k in g.attributes) if (!keep.includes(k)) g.deleteAttribute(k); const mesh = new THREE.Mesh(mergeGeometries(list), m); mesh.castShadow = true; gun.add(mesh); }
+  return new V3(0, 0.012, bz - bl - 0.045);
 }
 const skinGun = new THREE.MeshStandardMaterial({ metalness: 0.55, roughness: 0.4 });
 const flashLight = new THREE.PointLight(0xffb060, 0, 12, 2); camera.add(flashLight); flashLight.position.set(0.2, -0.1, -0.8);
@@ -926,8 +968,14 @@ function audioInit() {
   const o = ac.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 38; const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 180;
   hum = ac.createGain(); hum.gain.value = 0; o.connect(lp).connect(hum).connect(sfxBus); o.start();
 }
-function sfx(kind, vol = 1, pitch = 1) {
-  if (!ac || vol <= 0.01) return; const t = ac.currentTime, out = ac.createGain(); out.connect(sfxBus);
+function sfx(kind, vol = 1, pitch = 1, pan = 0) {
+  if (!ac || vol <= 0.01) return; const t = ac.currentTime, out = ac.createGain();
+  if (pan) { const p = ac.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); out.connect(p).connect(sfxBus); } else out.connect(sfxBus);
+  if (kind === 'step') { // a gritty heel strike
+    const n = ac.createBufferSource(); n.buffer = noiseBuf; n.playbackRate.value = pitch; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 420 * pitch; f.Q.value = 0.9;
+    out.gain.setValueAtTime(0.0001, t); out.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.008); out.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+    n.connect(f).connect(out); n.start(t, Math.random() * 0.5); n.stop(t + 0.12); return;
+  }
   if (kind === 'shot' || kind === 'boom') {
     const n = ac.createBufferSource(); n.buffer = noiseBuf; const f = ac.createBiquadFilter(); f.type = 'lowpass';
     const long = kind === 'boom' ? 0.6 : 0.16; f.frequency.setValueAtTime((kind === 'boom' ? 900 : 3800) * pitch, t); f.frequency.exponentialRampToValueAtTime(200, t + long);
@@ -1604,7 +1652,7 @@ function updatePlayer(dt) {
   const g = groundAt(P.pos.x, P.pos.z, P.pos.y);
   if (P.pos.y <= g) { if (!P.ground && P.vy < -7) { P.dip = Math.min(0.35, -P.vy * 0.025); sfx('hit', 0.25, 0.5); } P.pos.y = g; P.vy = 0; P.ground = true; } else if (P.pos.y - g > 0.05) P.ground = false;
   const ob = P.bob; P.bob += dt * P.vel.length() * 1.9 * (P.ground && P.vel.length() > 0.5 && !P.slide ? 1 : 0);
-  if (Math.floor(ob / Math.PI) !== Math.floor(P.bob / Math.PI)) sfx('click', 0.12 + P.sprintK * 0.08, 0.5 + Math.random() * 0.15); // footsteps
+  if (Math.floor(ob / Math.PI) !== Math.floor(P.bob / Math.PI)) sfx('step', 0.35 + P.sprintK * 0.2, 0.9 + Math.random() * 0.2); // footsteps
   P.dip = Math.max(0, (P.dip || 0) - dt * 1.2);
   if (P.down) { input.fireEdge = false; return; }
   const slot = inv[sel];
@@ -1925,6 +1973,22 @@ function updateLights(dt) {
   for (const L of lamps) L.intensity = L.spot ? Math.min(90, L.intensity + dt * 120) : 0;
 }
 
+// ---------- birds: a few flocks wheeling over the map ----------
+const birdGeo = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.18, -0.55, 0.22, -0.05, 0, 0, -0.12, 0, 0, 0.18, 0, 0, -0.12, 0.55, 0.22, -0.05], 3));
+birdGeo.computeVertexNormals();
+const birdMat = new THREE.MeshBasicMaterial({ color: 0x1a1714, side: THREE.DoubleSide });
+const flocks = Array.from({ length: 5 }, (_, f) => ({ c: new V3((f - 2) * 180, 45 + f * 8, (f % 2 ? 1 : -1) * 150), r: 40 + f * 12, sp: 0.12 + f * 0.02, birds: Array.from({ length: 9 }, (_, i) => { const m = new THREE.Mesh(birdGeo, birdMat); m.userData = { o: new V3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 5, (Math.random() - 0.5) * 14), ph: Math.random() * 6 }; scene.add(m); return m; }) }));
+function updateBirds(dt) {
+  for (const F of flocks) {
+    const a = clock * F.sp + F.c.x;
+    for (const b of F.birds) {
+      const u = b.userData, aa = a + u.o.x * 0.01;
+      b.position.set(F.c.x + Math.cos(aa) * (F.r + u.o.z), F.c.y + u.o.y + Math.sin(clock * 0.7 + u.ph) * 1.5, F.c.z + Math.sin(aa) * (F.r + u.o.z));
+      b.rotation.set(0, -aa, 0); b.scale.y = Math.sin(clock * 9 + u.ph) > 0 ? 1 : -0.6; // flap
+    }
+  }
+}
+
 // ---------- main loop ----------
 const timer = new THREE.Timer();
 let lastT = 0;
@@ -1954,7 +2018,7 @@ function frame(t) {
     if (net.on && net.host === net.id && (net.botT = (net.botT || 0) - dt) <= 0) { net.botT = 0.1; botsPacket(); }
     updateDmgNums(dt);
   }
-  updateSparks(dt);
+  updateSparks(dt); updateBirds(dt);
   if (su.time) su.time.value = clock;
   updateLights(dt);
   lensPass.uniforms.time.value = clock % 10; lensPass.uniforms.damage.value = dmg;
@@ -2035,9 +2099,18 @@ function updateBot(e, dt) {
   }
   if (!e.dm) e.reviving = false;
   e.g.position.copy(e.pos); e.g.rotation.y = turnTo(e.g.rotation.y, e.yaw, dt * 10); // turn smoothly instead of snapping
+  if (moving > 2 && e.team !== ME.team && state === 'play' && (e.stepT = (e.stepT || 0) + dt * moving * 0.5) > 1) { e.stepT = 0; enemyStep(e.pos); }
   e.walk += dt * moving * 3; const sw = Math.sin(e.walk) * 0.6 * Math.min(1, moving / 2);
   rig.legL.rotation.x = sw; rig.legR.rotation.x = -sw;
   animRig(rig, dt, e.reviving ? 'revive' : f ? 'aim' : 'move', moving);
+}
+// enemy footsteps: heard within 35 m, panned to their side, and shown as a marker around the crosshair
+function enemyStep(p) {
+  const dx = p.x - P.pos.x, dz = p.z - P.pos.z, d = Math.hypot(dx, dz); if (d > 35 || d < 1) return;
+  const fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw), side = dx * Math.cos(P.yaw) - dz * Math.sin(P.yaw), ang = Math.atan2(side, dx * fx + dz * fz);
+  sfx('step', 0.5 * (1 - d / 35) ** 1.5, 0.8 + Math.random() * 0.15, Math.sin(ang) * 0.8);
+  const el = document.createElement('div'); el.style.transform = `translate(-50%,-50%) rotate(${ang}rad) translateY(-150px)`; el.style.opacity = String(0.35 + 0.65 * (1 - d / 35));
+  $('steps').append(el); setTimeout(() => el.remove(), 700);
 }
 function turnTo(a, b, k) { const d = Math.atan2(Math.sin(b - a), Math.cos(b - a)); return a + d * Math.min(1, k); }
 function botAir(e, dt) {

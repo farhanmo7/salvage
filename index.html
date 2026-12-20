@@ -163,6 +163,7 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
 #chat input{flex:1;min-height:34px;background:rgba(20,14,10,.85);border:1px solid var(--line);border-radius:4px;color:var(--ink);padding:0 8px;font:inherit}
 #chat select{background:rgba(20,14,10,.85);color:var(--ink);border:1px solid var(--line);border-radius:4px}
 @keyframes fadeOut{0%,80%{opacity:1}100%{opacity:0}}
+#steps{position:absolute;left:50%;top:50%;pointer-events:none}#steps div{position:absolute;width:70px;height:22px;border-top:4px solid rgba(240,230,210,.9);border-radius:50%;animation:fadeOut .7s forwards;filter:drop-shadow(0 0 3px #000)}
 </style>
 <script type="importmap">
 {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"}}
@@ -184,7 +185,7 @@ select{min-height:44px;font-size:16px;background:#221d19;border:1px solid #3a322
   <canvas id="map" width="400" height="400" aria-label="Map"></canvas>
   <div id="prompt" class="hide"><span id="ptext">Hold E to search</span><div id="pbar"><div id="pfill"></div></div></div>
   <div id="bl"><div id="squad"></div><div class="me"><div class="nm"><i class="dot"></i><b id="myName">You</b><span><span id="hpv">100</span> · <span id="shv">0</span></span></div><div id="hpbar" class="sh"><div id="shfill"></div></div><div id="hpbar2"><div id="hpfill"></div></div></div></div>
-  <div id="tags"></div>
+  <div id="tags"></div><div id="steps"></div>
   <div id="br"><div id="held">Empty hands</div><div id="ammo">30 <small>/ 90</small></div><div id="kills">0 kills</div><div id="inv"></div></div>
   <div id="toasts"></div>
 </div>
