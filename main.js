@@ -1039,18 +1039,25 @@ const LensShader = {
   float g=fract(sin(dot(vUv*vec2(1227.9898,778.233),vec2(12.9898,78.233)))*43758.5453);c+=(g-.5)*.008; // static grain: animated grain read as flicker
   gl_FragColor=vec4(c,1.);}`,
 };
-let composer, lensPass;
+let composer, lensPass; const dbgPasses = [];
+// flicker hunt: F6-F9 toggle effects one by one, F10 shadows, F11 is the browser's
+addEventListener('keydown', e => {
+  const i = ['F6', 'F7', 'F8', 'F9'].indexOf(e.code);
+  if (i >= 0 && dbgPasses[i]) { e.preventDefault(); const [n, p] = dbgPasses[i]; p.enabled = !p.enabled; toast(`${n}: ${p.enabled ? 'on' : 'OFF'} (${e.code})`); }
+  if (e.code === 'F10') { e.preventDefault(); sun.castShadow = !sun.castShadow; toast(`Shadows: ${sun.castShadow ? 'on' : 'OFF'} (F10)`); }
+});
 function buildComposer(q) {
   composer?.dispose();
   renderer.setPixelRatio(q.pr);
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth * q.pr, innerHeight * q.pr, { samples: q.aa ? 4 : 0, type: THREE.HalfFloatType })); // MSAA: edges stop crawling
   composer.setPixelRatio(q.pr);
   composer.addPass(new RenderPass(scene, camera));
-  if (q.ao) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1, scale: 1.2 }); ao.blendIntensity = 0.9; composer.addPass(ao); }
-  if (q.bloom) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.22, 0.4, 2.4));
+  dbgPasses.length = 0;
+  if (q.ao) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.updateGtaoMaterial({ radius: 0.6, distanceExponent: 1.5, thickness: 1, scale: 1.2 }); ao.blendIntensity = 0.9; composer.addPass(ao); dbgPasses.push(['Ambient occlusion', ao]); }
+  if (q.bloom) { const b = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.22, 0.4, 2.4); composer.addPass(b); dbgPasses.push(['Bloom', b]); }
   composer.addPass(new OutputPass());
-  if (q.aa) composer.addPass(new FXAAPass());
-  composer.addPass(lensPass = new ShaderPass(LensShader));
+  if (q.aa) { const f = new FXAAPass(); composer.addPass(f); dbgPasses.push(['FXAA', f]); }
+  composer.addPass(lensPass = new ShaderPass(LensShader)); dbgPasses.push(['Lens effect', lensPass]);
   resize();
 }
 function resize() {
