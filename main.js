@@ -1900,7 +1900,7 @@ function updateHud() {
 let lampT = 0;
 const lsR = new V3(), lsUp = new V3(), lsC = new V3();
 function updateLights(dt) {
-  const c = camera.position, alt = clamp(c.y, 0, 220), size = Math.round(45 + alt * 0.5), step = size * 2 / sun.shadow.mapSize.x;
+  const c = camera.position, alt = clamp(c.y, 0, 220), size = alt < 25 ? 48 : Math.ceil((45 + alt * 0.5) / 25) * 25, step = size * 2 / sun.shadow.mapSize.x;
   const sc = sun.shadow.camera;
   if (sc.right !== size) { sc.left = sc.bottom = -size; sc.right = sc.top = size; sc.updateProjectionMatrix(); }
   // snap the shadow box to whole texels in light space so shadows don't shimmer as you move
