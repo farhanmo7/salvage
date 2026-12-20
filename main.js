@@ -276,6 +276,36 @@ function addGeo(geo, mat, cast = true) {
   if (!buckets.has(key)) buckets.set(key, { mat, cast, list: [] });
   buckets.get(key).list.push(geo.index ? geo.toNonIndexed() : geo);
 }
+// ---------- scanned props (Poly Haven, CC0): loaded once, placed as instances ----------
+const PROP_IDS = ['Barrel_01', 'wooden_crate_02', 'old_tyre', 'metal_trash_can', 'cardboard_box_01', 'exterior_aircon_unit', 'street_lamp_01', 'concrete_road_barrier_02', 'utility_box_02', 'rock_07', 'rock_09', 'shrub_03', 'covered_car', 'plastic_crate_02'];
+const PROPS = {}, propInst = {};
+async function loadProps() {
+  if (Object.keys(PROPS).length) return;
+  const L = new GLTFLoader(), keep = ['position', 'normal', 'uv'];
+  await Promise.all(PROP_IDS.map(async id => {
+    try {
+      const g = await L.loadAsync(`models/props/${id}.glb`); g.scene.updateMatrixWorld(true);
+      const byMat = new Map();
+      g.scene.traverse(o => { if (!o.isMesh) return; let geo = o.geometry.clone().applyMatrix4(o.matrixWorld); for (const k in geo.attributes) if (!keep.includes(k)) geo.deleteAttribute(k); if (geo.index) geo = geo.toNonIndexed(); if (!byMat.has(o.material)) byMat.set(o.material, []); byMat.get(o.material).push(geo); });
+      const box = new THREE.Box3().setFromObject(g.scene), size = box.getSize(new V3());
+      PROPS[id] = { parts: [...byMat].map(([mat, list]) => ({ mat, geo: list.length > 1 ? mergeGeometries(list) : list[0] })), box, size };
+    } catch (err) { console.warn('prop missing', id, err.message); }
+  }));
+}
+const _q = new THREE.Quaternion(), _s = new V3(), _up = new V3(0, 1, 0);
+function prop(id, x, z, y = 0, rot = 0, sc = 1, collide = true) { // returns false when the model isn't available, so callers can fall back
+  const P = PROPS[id]; if (!P) return false;
+  (propInst[id] ||= []).push(new THREE.Matrix4().compose(new V3(x, y, z), _q.setFromAxisAngle(_up, rot), _s.setScalar(sc)));
+  if (collide) { const sw = Math.abs(Math.sin(rot)) > 0.7, hx = (sw ? P.size.z : P.size.x) * sc / 2, hz = (sw ? P.size.x : P.size.z) * sc / 2; boxes.push(new THREE.Box3(new V3(x - hx, y, z - hz), new V3(x + hx, y + P.size.y * sc, z + hz))); }
+  return true;
+}
+function flushProps(parent = statics) {
+  for (const id in propInst) {
+    const list = propInst[id];
+    for (const { geo, mat } of PROPS[id].parts) { const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; im.userData.shared = true; parent.add(im); }
+    delete propInst[id];
+  }
+}
 function flushStatics() {
   for (const { mat, cast, list } of buckets.values()) {
     const m = new THREE.Mesh(mergeGeometries(list), mat);
@@ -339,6 +369,7 @@ function facadeDetail(x, z, w, d, h, rand) {
       if (f > 0) P(0, 0.08, y0, len + 0.16, 0.16, 0.16, M.stone); // floor ledge
       for (let b = 0; b < bays; b++) {
         const a = (b - (bays - 1) / 2) * (len / bays), wy = y0 + 0.9, ww = 1.3, wh = 1.65;
+        if (PROPS.exterior_aircon_unit && f > 0 && hash2(x + a, z + f, nx * 7 + nz) < 0.07) prop('exterior_aircon_unit', fx + tx * a + nx * 0.35, fz + tz * a + nz * 0.35, wy - 0.75, Math.atan2(nx, nz), 1, false);
         P(a, 0.02, wy + wh / 2, ww, wh, 0.04, hash2(x + a, z + f, nx + nz * 3) < 0.28 ? M.litGlass : M.winGlass);
         P(a, 0.07, wy + wh / 2, 0.07, wh, 0.14, M.frame); P(a - ww / 2, 0.07, wy + wh / 2, 0.08, wh + 0.08, 0.14, M.frame); P(a + ww / 2, 0.07, wy + wh / 2, 0.08, wh + 0.08, 0.14, M.frame);
         P(a, 0.07, wy + wh, ww + 0.08, 0.08, 0.14, M.frame); P(a, 0.11, wy - 0.05, ww + 0.3, 0.1, 0.22, M.stone); P(a, 0.06, wy + wh + 0.16, ww + 0.36, 0.22, 0.12, M.stone);
@@ -370,6 +401,7 @@ const carGeos = (() => {
   return { bodyG, glassG, wheelG, rimG, lightG };
 })();
 function car(x, z, alongX, colorIdx) {
+  if (PROPS.covered_car && hash2(x, z, 7) < 0.35) { prop('covered_car', x, z, 0, alongX ? Math.PI / 2 : 0); return; }
   const [L, W] = alongX ? [4.4, 1.9] : [1.9, 4.4], m = new THREE.Matrix4().makeRotationY(alongX ? 0 : -Math.PI / 2).setPosition(x, 0, z), flip = hash2(x, z, 3) > 0.5;
   if (flip) m.multiply(new THREE.Matrix4().makeRotationY(Math.PI));
   addGeo(carGeos.bodyG.clone().applyMatrix4(m), M.carPaint[colorIdx]);
@@ -393,6 +425,7 @@ function tree(x, z, rand) {
   boxes.push(new THREE.Box3(new V3(x - 0.25, 0, z - 0.25), new V3(x + 0.25, 3.4, z + 0.25)));
 }
 function lamp(x, z) {
+  if (PROPS.street_lamp_01) { const h = PROPS.street_lamp_01.size.y; prop('street_lamp_01', x, z, 0, Math.PI / 2, 7 / h, false); boxes.push(new THREE.Box3(new V3(x - 0.15, 0, z - 0.15), new V3(x + 0.15, 7, z + 0.15))); lampSpots.push(new V3(x + 0.35, 6.6, z)); return; }
   addGeo(new THREE.CylinderGeometry(0.09, 0.12, 7, 8).translate(x, 3.5, z), M.pole);
   addBox(x + 0.35, z, 0.9, 0.4, 0.18, M.pole, 6.9, 1, false);
   addBox(x + 0.35, z, 0.7, 0.3, 0.05, M.lampBulb, 6.86, 1, false);
@@ -613,6 +646,8 @@ function props(cx, cz, rand, n = 10) {
     const side = Math.floor(rand() * 4), along = (rand() - 0.5) * (BH * 2 - 6), off = BH - 1.2;
     const x = cx + (side < 2 ? along : (side === 2 ? -off : off)), z = cz + (side < 2 ? (side === 0 ? -off : off) : along), r = rand();
     if (blockedAt(new V3(x, 0, z), 0.8, 0.5)) continue;
+    const rot = side < 2 ? 0 : Math.PI / 2;
+    if (prop([r < 0.2 ? 'Barrel_01' : r < 0.32 ? 'metal_trash_can' : r < 0.44 ? 'cardboard_box_01' : r < 0.56 ? 'wooden_crate_02' : r < 0.66 ? 'plastic_crate_02' : r < 0.74 ? 'old_tyre' : r < 0.86 ? 'utility_box_02' : 'concrete_road_barrier_02'][0], x, z, 0.15, rot + (r * 31 % 1 - 0.5) * 0.6, 1, r < 0.66 || r > 0.74)) continue;
     if (r < 0.3) { addGeo(new THREE.CylinderGeometry(0.32, 0.32, 0.95, 12).translate(x, 0.6, z), M.containers[Math.floor(r * 13) % 4]); boxes.push(new THREE.Box3(new V3(x - 0.32, 0, z - 0.32), new V3(x + 0.32, 1.1, z + 0.32))); } // barrel
     else if (r < 0.5) { addBox(x, z, side < 2 ? 1.8 : 0.5, side < 2 ? 0.5 : 1.8, 0.45, M.crateMat, 0.15, 1); } // bench
     else if (r < 0.65) addGeo(new THREE.ConeGeometry(0.2, 0.6, 10).translate(x, 0.45, z), M.containers[3]); // cone
@@ -1150,17 +1185,17 @@ const flight = { a: new V3(), b: new V3(), dir: new V3(), t: 0, len: 0 };
 const input = { f: 0, b: 0, l: 0, r: 0, sprint: false, fire: false, fireEdge: false, use: false, jump: false, jx: 0, jy: 0 };
 
 async function build(q) {
-  await loadCharacter();
-  $('play').disabled = true;
+  $('play').disabled = true; $('load').textContent = 'Loading models…'; $('load').classList.remove('hide');
+  await Promise.all([loadCharacter(), loadProps()]);
   const load = $('load'); load.classList.remove('hide');
   await buildMaterials(q, t => load.textContent = t);
   load.textContent = 'Building Ashford…'; await nextFrame();
-  for (const m of [...statics.children]) { m.geometry.dispose(); statics.remove(m); }
+  for (const m of [...statics.children]) { if (!m.userData.shared) m.geometry.dispose(); statics.remove(m); }
   boxes.length = 0; lampSpots.length = 0; ladders.length = 0; navNodes.length = 0; spawnPts.loot = []; spawnPts.walkers = []; spawnPts.drones = [];
   const rand = rng(1234);
   addPlane(0, 0, 1200, 1200, M.terrain, 0, 16);
   makeWallMats(); buildTown(rand); buildYard(LOCATIONS[1].x, LOCATIONS[1].z); buildOutposts(rand);
-  flushStatics(); buildFoliage(q);
+  flushStatics(); flushProps(); buildFoliage(q);
   for (const l of lamps) scene.remove(l);
   lamps.length = 0;
   for (let i = 0; i < q.lamps; i++) { const L = new THREE.PointLight(0xff9a4a, 90, 26, 2); scene.add(L); lamps.push(L); }
@@ -2379,7 +2414,7 @@ const zoneText = () => { const s = ZONE[zone.stage]; if (!s) return ''; const w 
 // ---------- trees, bushes and rocks everywhere outside the town ----------
 const foliage = new THREE.Group(); scene.add(foliage);
 function buildFoliage(q) {
-  for (const m of [...foliage.children]) { m.geometry.dispose(); foliage.remove(m); }
+  for (const m of [...foliage.children]) { if (!m.userData.shared) m.geometry.dispose(); foliage.remove(m); }
   const rand = rng(99), k = q.lamps >= 6 ? 1 : q.lamps >= 4 ? 0.7 : 0.45, pts = [];
   const free = (x, z) => !(Math.abs(x) < 140 && Math.abs(z) < 140) && !LOCATIONS.some(l => Math.hypot(x - l.x, z - l.z) < (l.small ? 45 : l.n === 'Ashford' ? 0 : 75)) && !boxes.some(b => x > b.min.x - 1 && x < b.max.x + 1 && z > b.min.z - 1 && z < b.max.z + 1);
   for (let i = 0; i < 3600 * k && pts.length < 2600 * k; i++) { const x = (rand() - 0.5) * 980, z = (rand() - 0.5) * 980; if (free(x, z)) pts.push([x, z, rand()]); }
@@ -2388,8 +2423,14 @@ function buildFoliage(q) {
   const kinds = [[new THREE.CylinderGeometry(0.2, 0.32, 4, 7).translate(0, 2, 0), M.bark, 0.3], [lumpy(2.2, 1, 1.1).translate(0, 5, 0), M.leaves, 0.3], [lumpy(0.9, 1, 0.75).translate(0, 0.5, 0), bushMat, 0.45], [lumpy(1, 1, 0.6).translate(0, 0.2, 0), rockMat, 0.25]];
   const dummy = new THREE.Object3D(), split = [[], [], []]; // trees, bushes, rocks
   for (const p of pts) split[p[2] < 0.3 ? 0 : p[2] < 0.75 ? 1 : 2].push(p);
+  const scanned = { 2: 'shrub_03', 3: 'rock_07' };
   kinds.forEach(([geo, mat], ki) => {
-    const list = split[ki < 2 ? 0 : ki - 1], im = new THREE.InstancedMesh(geo, mat, list.length);
+    const list = split[ki < 2 ? 0 : ki - 1];
+    if (PROPS[scanned[ki]]) { // real scanned models, normalised to the size the old shapes had
+      list.forEach(([x, z, r], i) => { const id = ki === 3 && i % 2 ? 'rock_09' : scanned[ki], P = PROPS[id]; if (!P || (ki === 2 && i % 2)) return; /* half as many bushes: the scanned ones are much fuller */ const want = ki === 3 ? 0.8 + r * 3 : 1.4 + (r * 7 % 1); prop(id, x, z, 0, r * 40, want / Math.max(P.size.x, P.size.z), false); });
+      return flushProps(foliage);
+    }
+    const im = new THREE.InstancedMesh(geo, mat, list.length);
     list.forEach(([x, z, r], i) => { const s = ki === 3 ? 0.6 + r * 3 : 0.8 + (r * 7 % 1) * 0.7; dummy.position.set(x, 0, z); dummy.rotation.set(0, r * 40, 0); dummy.scale.setScalar(s); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); });
     im.castShadow = ki !== 2; im.receiveShadow = true; foliage.add(im);
   });

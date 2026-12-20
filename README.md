@@ -11,3 +11,6 @@ Controls: WASD, mouse, Space (drop, glider, jump), E (open, pick up, climb), 1â€
 ## Play online with friends
 - Local: `npm install && npm start`, then open http://localhost:2567.
 - Hosted (free): on render.com choose New > Blueprint, pick this repo, and it reads `render.yaml`. Share the onrender.com link. The free plan sleeps after ~15 idle minutes, so the first visit takes about a minute.
+
+## Credits
+Scanned props in `models/props/` are from [Poly Haven](https://polyhaven.com) (CC0), resized and simplified. The character is Quaternius' Universal Base Characters and Universal Animation Library (CC0).
