@@ -216,9 +216,9 @@ function boxGeo(w, h, d, ts) {
 
 // ---------- quality ----------
 const Q = {
-  high: { pr: Math.min(devicePixelRatio, 1.5), tex: 1024, shadow: 2048, ao: true, bloom: true, aa: true, lamps: 6 },
-  medium: { pr: Math.min(devicePixelRatio, 1.25), tex: 512, shadow: 2048, ao: false, bloom: true, aa: true, lamps: 4 },
-  low: { pr: 1, tex: 512, shadow: 1024, ao: false, bloom: true, aa: false, lamps: 2 },
+  high: { pr: Math.min(devicePixelRatio, 1.5), tex: 1024, shadow: 2048, ao: true, bloom: false, aa: true, lamps: 6 },
+  medium: { pr: Math.min(devicePixelRatio, 1.25), tex: 512, shadow: 2048, ao: false, bloom: false, aa: true, lamps: 4 },
+  low: { pr: 1, tex: 512, shadow: 1024, ao: false, bloom: false, aa: false, lamps: 2 },
 };
 let qName = cfg.quality || (isTouch ? 'low' : 'high');
 
