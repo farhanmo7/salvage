@@ -670,10 +670,13 @@ local function playMatch()
 			task.spawn(Bots.run, f, api, id)
 		end
 	end
-	task.delay(1 + Config.PLANE.length / Config.PLANE.speed, function()
+	-- push out anyone still aboard while there is island below; bots time their own jump
+	task.delay(1 + Config.PLANE.length * 0.8 / Config.PLANE.speed, function()
 		if live() then
 			for _, f in fighters do
-				jump(f)
+				if f.player then
+					jump(f)
+				end
 			end
 		end
 	end)

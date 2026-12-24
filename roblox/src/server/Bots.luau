@@ -253,6 +253,9 @@ local function think(f, api, now: number, dt: number)
 		end
 	end
 	walk(f, f.roam, now)
+	if f.noPath or (f.stuck or 0) >= 2 then -- can't get there: pick somewhere else next time
+		f.roam, f.path, f.stuck = nil, nil, 0
+	end
 end
 
 function Bots.run(f, api, id)

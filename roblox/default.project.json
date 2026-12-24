@@ -10,6 +10,7 @@
     },
     "Players": { "$properties": { "CharacterAutoLoads": false } },
     "Workspace": { "$properties": { "StreamingEnabled": false, "FallenPartsDestroyHeight": -200 } },
+    "TextChatService": { "$properties": { "ChatVersion": "TextChatService" } },
     "Lighting": {
       "$properties": { "Technology": "Future", "GlobalShadows": true, "EnvironmentDiffuseScale": 1, "EnvironmentSpecularScale": 1 }
     }

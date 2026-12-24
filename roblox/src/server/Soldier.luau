@@ -29,7 +29,7 @@ function Soldier.dress(char: Model, rng: Random)
 		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
 			local bare = p.Name == "Head" or p.Name:find("Hand") ~= nil
 			p.Color = if bare then skin elseif p.Name:find("Foot") then Color3.fromRGB(44, 36, 30) else cloth
-			p.Material = if bare then Enum.Material.SmoothPlastic else Enum.Material.Fabric
+			p.Material = Enum.Material.SmoothPlastic -- Fabric's texture turns these colours almost black
 		end
 	end
 	local head, torso = char:FindFirstChild("Head") :: BasePart?, char:FindFirstChild("UpperTorso") :: BasePart?

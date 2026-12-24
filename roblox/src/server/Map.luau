@@ -14,6 +14,7 @@ Map.places = {
 
 local M = Enum.Material
 local FLOOR = 12 -- storey height
+local GROUND = 2 -- terrain snaps to 4-stud voxels, so flat ground filled to Y 0 really sits at Y 2
 local rng = Random.new(1912)
 local folder: Folder
 local terrain = workspace.Terrain
@@ -127,6 +128,10 @@ local function building(x: number, z: number, yaw: number, w: number, d: number,
 			end
 		end
 
+		local lamp = part(m, Vector3.new(3, 0.25, 0.8), base * CFrame.new(0, y + FLOOR - 1.3, 0), Color3.fromRGB(240, 226, 196), M.SmoothPlastic)
+		local light = Instance.new("PointLight")
+		light.Color, light.Range, light.Brightness, light.Parent = Color3.fromRGB(255, 226, 184), math.max(w, d) * 0.7, 0.9, lamp
+
 		-- furniture and loot stay in the middle, clear of both stairwells
 		local function inside()
 			return base * CFrame.new(rng:NextNumber(-w / 2 + 8, w / 2 - 8), y, rng:NextNumber(-d / 2 + 4, d / 2 - 4))
@@ -167,7 +172,7 @@ end
 
 local function road(a: Vector3, b: Vector3, width: number)
 	local len = (b - a).Magnitude
-	local cf = CFrame.lookAt((a + b) / 2, b)
+	local cf = CFrame.lookAt((a + b) / 2, b) + Vector3.new(0, GROUND, 0)
 	part(folder, Vector3.new(width, 0.4, len), cf, Color3.fromRGB(62, 60, 58), M.Asphalt).Name = "Road"
 	for i = 1, math.floor(len / 24) do
 		local dash = part(folder, Vector3.new(0.5, 0.06, 9), cf * CFrame.new(0, 0.2, -len / 2 + i * 24 - 12), Color3.fromRGB(196, 186, 160), M.Asphalt)
@@ -292,7 +297,7 @@ function Map.build()
 	for i = 1, 12 do
 		local x, z = dock.X - 40 + (i - 1) % 4 * 27, dock.Z - 90 + math.floor((i - 1) / 4) * 90
 		container(x, z, 0, 0)
-		spot(Vector3.new(x + 9, 1.5, z), Vector3.new(x + 12, 0, z), i % 5 == 0)
+		spot(Vector3.new(x + 9, GROUND + 1.5, z), Vector3.new(x + 12, 0, z), i % 5 == 0)
 	end
 	for _, sx in { -1, 1 } do
 		for _, sz in { -1, 1 } do
@@ -307,7 +312,7 @@ function Map.build()
 	for _ = 1, 400 do
 		local a, r = rng:NextNumber(0, 2 * math.pi), math.sqrt(rng:NextNumber()) * 940
 		local x, z = math.cos(a) * r, math.sin(a) * r
-		if farms < 16 and free(x, z, 60) and groundY(x, z) < 1 then
+		if farms < 16 and free(x, z, 60) and groundY(x, z) < GROUND + 1 then
 			building(x, z, rng:NextInteger(0, 3) * math.pi / 2, 30, 30, rng:NextInteger(1, 2), true)
 			farms += 1
 		end
@@ -315,7 +320,7 @@ function Map.build()
 	for i = 1, 420 do
 		local a, r = rng:NextNumber(0, 2 * math.pi), math.sqrt(rng:NextNumber()) * 980
 		local x, z = math.cos(a) * r, math.sin(a) * r
-		if free(x, z, 12) and not workspace:Raycast(Vector3.new(x, 200, z), Vector3.new(0, -199.9, 0)) then
+		if free(x, z, 12) and not workspace:Raycast(Vector3.new(x, 200, z), Vector3.new(0, GROUND - 199.9, 0)) then
 			(if i % 6 == 0 then rock else tree)(x, z)
 		end
 		if i % 60 == 0 then

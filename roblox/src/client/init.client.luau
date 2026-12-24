@@ -29,6 +29,8 @@ pcall(function()
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Health, false)
 	StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
 end)
+-- the default top-left chat covers the minimap
+;(game:GetService("TextChatService"):WaitForChild("ChatWindowConfiguration") :: ChatWindowConfiguration).VerticalAlignment = Enum.VerticalAlignment.Center
 
 local function attr(name: string): any
 	return state:GetAttribute(name)
@@ -57,7 +59,8 @@ end
 effect("Atmosphere", { Density = 0.32, Offset = 0.15, Color = Color3.fromRGB(206, 192, 168), Decay = Color3.fromRGB(120, 104, 88), Glare = 0, Haze = 1.4 })
 effect("ColorCorrectionEffect", { Contrast = 0.12, Saturation = -0.14, TintColor = Color3.fromRGB(255, 248, 236) })
 effect("BloomEffect", { Intensity = 0.25, Size = 18, Threshold = 1.6 })
-Lighting.Brightness, Lighting.OutdoorAmbient, Lighting.ShadowSoftness = 2.4, Color3.fromRGB(92, 88, 84), 0.25
+Lighting.Brightness, Lighting.OutdoorAmbient, Lighting.ShadowSoftness = 2.4, Color3.fromRGB(128, 122, 116), 0.25
+Lighting.Ambient = Color3.fromRGB(96, 92, 88) -- rooms were nearly black
 
 -- ---------- sound ----------
 -- shortcut: engine's built-in sounds as stand-ins, swap for real gun audio from the Creator Store in Studio
@@ -268,7 +271,7 @@ end)
 local dropRay = RaycastParams.new()
 dropRay.FilterDescendantsInstances = { fighters, lootFolder, effects }
 local landSent = false
-RunService.PreSimulation:Connect(function()
+RunService.PreSimulation:Connect(function(dt)
 	local char, root, hum = body()
 	if not char or not root or not hum or char:GetAttribute("air") ~= "falling" or root.Anchored then
 		landSent = false
@@ -292,7 +295,8 @@ RunService.PreSimulation:Connect(function()
 	local down, across = if open then F.glide else F.dive, if open then F.glideMove else F.diveMove
 	local v = root.AssemblyLinearVelocity
 	local want = hum.MoveDirection * across - Vector3.new(0, down, 0)
-	root.AssemblyLinearVelocity = v:Lerp(want, 0.08)
+	-- cancel this frame's gravity, or it adds about 40 to every fall speed
+	root.AssemblyLinearVelocity = v:Lerp(want, 1 - math.exp(-5 * dt)) + Vector3.new(0, workspace.Gravity * dt, 0)
 end)
 
 -- ---------- scenery driven by match state ----------
