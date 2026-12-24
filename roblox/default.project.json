@@ -1,0 +1,17 @@
+{
+  "name": "SalvageHour",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": { "Shared": { "$path": "src/shared" } },
+    "ServerScriptService": { "Server": { "$path": "src/server" } },
+    "StarterPlayer": {
+      "StarterPlayerScripts": { "Client": { "$path": "src/client" } },
+      "StarterCharacterScripts": { "$path": "src/character" }
+    },
+    "Players": { "$properties": { "CharacterAutoLoads": false } },
+    "Workspace": { "$properties": { "StreamingEnabled": false, "FallenPartsDestroyHeight": -200 } },
+    "Lighting": {
+      "$properties": { "Technology": "Future", "GlobalShadows": true, "EnvironmentDiffuseScale": 1, "EnvironmentSpecularScale": 1 }
+    }
+  }
+}

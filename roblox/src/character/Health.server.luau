@@ -1,0 +1,1 @@
+-- Empty on purpose: a script named "Health" replaces Roblox's default health regeneration.
