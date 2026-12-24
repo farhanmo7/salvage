@@ -1,13 +1,21 @@
 -- Rules and tuning, carried over from the browser version. Distances are in studs.
 local Config = {}
 
-Config.LOBBY_TIME = 20
-Config.FIGHTERS = 30 -- humans plus bots
+Config.QUEUE_TIME = 30 -- from the first player readying up
+-- fighters = humans plus bots; trios and squads hold 48 so every team is full
+Config.MODES = {
+	{ id = "solos", name = "Solos", size = 1, fighters = 50 },
+	{ id = "duos", name = "Duos", size = 2, fighters = 50 },
+	{ id = "trios", name = "Trios", size = 3, fighters = 48 },
+	{ id = "squads", name = "Squads", size = 4, fighters = 48 },
+}
 Config.END_TIME = 8
 Config.PLANE = { height = 500, speed = 130, length = 2400 }
 Config.FALL = { dive = 105, diveMove = 75, glide = 28, glideMove = 60, openAt = 110 }
 Config.WALK = 16
 Config.SPRINT = 25
+Config.CROUCH = { speed = 8, drop = 1 } -- drop = how far the body lowers
+Config.SLIDE = { from = 42, to = 12, time = 0.85, drop = 1.5, wait = 1.1 }
 Config.SLOTS = 5
 Config.START_RADIUS = 1000
 
@@ -21,16 +29,16 @@ Config.TIERS = {
 
 -- dmg per pellet, rate in seconds between shots, range = full-damage distance, zoom = aim field of view
 Config.WEAPONS = {
-	pistol = { type = "pistol", name = "Service pistol", dmg = 24, rate = 0.25, mag = 12, spread = 0.012, range = 115, pellets = 1, auto = false, reload = 1.4, zoom = 55 },
-	cannon = { type = "pistol", name = "Hand cannon", dmg = 46, rate = 0.5, mag = 7, spread = 0.008, range = 145, pellets = 1, auto = false, reload = 1.8, zoom = 55 },
-	smg = { type = "smg", name = "Pulse SMG", dmg = 12, rate = 0.075, mag = 30, spread = 0.024, range = 90, pellets = 1, auto = true, reload = 1.8, zoom = 52 },
-	viper = { type = "smg", name = "Viper SMG", dmg = 14, rate = 0.065, mag = 35, spread = 0.02, range = 100, pellets = 1, auto = true, reload = 1.8, zoom = 52 },
-	ar = { type = "ar", name = "Ranger AR", dmg = 20, rate = 0.11, mag = 30, spread = 0.012, range = 200, pellets = 1, auto = true, reload = 2.2, zoom = 45 },
-	vanguard = { type = "ar", name = "Vanguard AR", dmg = 25, rate = 0.105, mag = 30, spread = 0.009, range = 230, pellets = 1, auto = true, reload = 2.2, zoom = 35 },
-	pump = { type = "shotgun", name = "Pump shotgun", dmg = 10, rate = 0.9, mag = 5, spread = 0.075, range = 40, pellets = 10, auto = false, reload = 2.6, zoom = 58 },
-	tactical = { type = "shotgun", name = "Tactical shotgun", dmg = 8, rate = 0.42, mag = 8, spread = 0.07, range = 43, pellets = 9, auto = false, reload = 2.6, zoom = 58 },
-	sniper = { type = "sniper", name = "Bolt sniper", dmg = 95, rate = 1.2, mag = 5, spread = 0.001, range = 650, pellets = 1, auto = false, reload = 2.8, zoom = 18 },
-	heavy = { type = "sniper", name = "Heavy sniper", dmg = 135, rate = 1.8, mag = 4, spread = 0.001, range = 800, pellets = 1, auto = false, reload = 3.2, zoom = 14 },
+	pistol = { type = "pistol", name = "Service pistol", dmg = 24, rate = 0.25, mag = 12, spread = 0.012, range = 115, pellets = 1, auto = false, reload = 1.4, zoom = 55, sight = "iron" },
+	cannon = { type = "pistol", name = "Hand cannon", dmg = 46, rate = 0.5, mag = 7, spread = 0.008, range = 145, pellets = 1, auto = false, reload = 1.8, zoom = 55, sight = "notch" },
+	smg = { type = "smg", name = "Pulse SMG", dmg = 12, rate = 0.075, mag = 30, spread = 0.024, range = 90, pellets = 1, auto = true, reload = 1.8, zoom = 52, sight = "dot" },
+	viper = { type = "smg", name = "Viper SMG", dmg = 14, rate = 0.065, mag = 35, spread = 0.02, range = 100, pellets = 1, auto = true, reload = 1.8, zoom = 52, sight = "holo" },
+	ar = { type = "ar", name = "Ranger AR", dmg = 20, rate = 0.11, mag = 30, spread = 0.012, range = 200, pellets = 1, auto = true, reload = 2.2, zoom = 45, sight = "chevron" },
+	vanguard = { type = "ar", name = "Vanguard AR", dmg = 25, rate = 0.105, mag = 30, spread = 0.009, range = 230, pellets = 1, auto = true, reload = 2.2, zoom = 35, sight = "acog" },
+	pump = { type = "shotgun", name = "Pump shotgun", dmg = 10, rate = 0.9, mag = 5, spread = 0.075, range = 40, pellets = 10, auto = false, reload = 2.6, zoom = 58, sight = "ring" },
+	tactical = { type = "shotgun", name = "Tactical shotgun", dmg = 8, rate = 0.42, mag = 8, spread = 0.07, range = 43, pellets = 9, auto = false, reload = 2.6, zoom = 58, sight = "delta" },
+	sniper = { type = "sniper", name = "Bolt sniper", dmg = 95, rate = 1.2, mag = 5, spread = 0.001, range = 650, pellets = 1, auto = false, reload = 2.8, zoom = 18, sight = "mildot" },
+	heavy = { type = "sniper", name = "Heavy sniper", dmg = 135, rate = 1.8, mag = 4, spread = 0.001, range = 800, pellets = 1, auto = false, reload = 3.2, zoom = 14, sight = "range" },
 }
 -- the second gun of each type only comes in the top two tiers
 Config.GUN_TYPES = {
@@ -58,6 +66,20 @@ Config.ZONE = {
 	{ wait = 30, close = 25, radius = 60, dmg = 7 },
 	{ wait = 25, close = 30, radius = 0, dmg = 10 },
 }
+
+function Config.mode(id)
+	for _, m in Config.MODES do
+		if m.id == id then
+			return m
+		end
+	end
+	return nil
+end
+
+function Config.slideSpeed(t: number)
+	local s = Config.SLIDE
+	return s.from + (s.to - s.from) * math.clamp(t / s.time, 0, 1) ^ 1.5
+end
 
 function Config.pick(list, rng: Random)
 	local total = 0

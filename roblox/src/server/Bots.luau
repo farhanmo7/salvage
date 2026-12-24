@@ -14,29 +14,41 @@ end
 
 local function drop(f, api)
 	local flight, rng = api.flight, api.rng
+	local boss = api.leader(f)
+	local human = boss and boss.player
+	if human then -- follow a human teammate out of the plane
+		while boss.alive and boss.air == "plane" do
+			task.wait(0.2)
+		end
+		task.wait(rng:NextNumber(0.2, 0.9))
+	elseif boss then
+		task.wait(0.1) -- let the leader choose first
+	end
 	-- pick loot close to the flight path so the glide can reach it
-	local list, best, bestScore = {}, nil, math.huge
+	local list, best, bestScore = {}, if boss and not human then boss.dropLoot else nil, math.huge
 	for _, l in api.loots do
 		table.insert(list, l)
 	end
-	for _ = 1, 8 do
+	for _ = 1, if human then 60 elseif best then 0 else 8 do
 		local l = list[rng:NextInteger(1, math.max(1, #list))]
 		if l then
 			local rel = flat(l.out - flight.from)
-			local side = (rel - flight.dir * rel:Dot(flight.dir)).Magnitude + rng:NextNumber(0, 200)
+			local side = if human then flat(l.out - boss.root.Position).Magnitude else (rel - flight.dir * rel:Dot(flight.dir)).Magnitude + rng:NextNumber(0, 200)
 			if side < bestScore then
 				best, bestScore = l, side
 			end
 		end
 	end
+	f.dropLoot = best
 	local out = if best then best.out else Vector3.zero
 	local along = flat(out - flight.from):Dot(flight.dir)
-	task.wait(math.max(0.5, flight.start - workspace:GetServerTimeNow() + math.clamp(along - 150, 100, Config.PLANE.length - 50) / Config.PLANE.speed))
+	task.wait(if human then 0 else math.max(0.5, flight.start - workspace:GetServerTimeNow() + math.clamp(along - 150, 100, Config.PLANE.length - 50) / Config.PLANE.speed))
 	api.jump(f)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { workspace.Terrain, (workspace :: any).Map }
-	local spot = out + Vector3.new(rng:NextNumber(-3, 3), 0, rng:NextNumber(-3, 3))
+	local spread = if boss then 9 else 3
+	local spot = out + Vector3.new(rng:NextNumber(-spread, spread), 0, rng:NextNumber(-3, 3))
 	local ground = workspace:Raycast(Vector3.new(spot.X, 300, spot.Z), Vector3.new(0, -400, 0), params)
 	local from, to = f.root.Position, Vector3.new(spot.X, (if ground then ground.Position.Y else 0) + 3.2, spot.Z)
 	local time = math.max((flat(to - from)).Magnitude / 75, 8) + rng:NextNumber(0, 3)
@@ -96,7 +108,7 @@ local function findEnemy(f, api)
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { (workspace :: any).Map, workspace.Terrain }
 	for _, t in api.fighters do
-		if t ~= f and t.alive and t.air == "ground" then
+		if t.team ~= f.team and t.alive and t.air == "ground" then
 			local to = t.head.Position - eye
 			local d = to.Magnitude
 			-- notices things in front of it, very close, or whoever just shot it
@@ -177,6 +189,7 @@ local function think(f, api, now: number, dt: number)
 		if now > (f.strafeAt or 0) then
 			f.strafeAt, f.side = now + api.rng:NextNumber(0.6, 1.6), if api.rng:NextNumber() < 0.5 then -1 else 1
 		end
+		api.stance(f, if dist > 70 and f.skill > 0.45 and f.side == 1 then "crouch" else "stand")
 		if item then
 			local w = Config.WEAPONS[item.id]
 			local fwd = if dist > w.range * 0.8 then 1 elseif dist < w.range * 0.25 then -0.6 else 0
@@ -197,6 +210,7 @@ local function think(f, api, now: number, dt: number)
 		return
 	end
 	f.turn.Enabled, f.hum.AutoRotate = false, true
+	api.stance(f, "stand")
 
 	-- quiet moment: heal, reload
 	if f.using then
@@ -216,6 +230,14 @@ local function think(f, api, now: number, dt: number)
 		api.reload(f)
 	elseif not item and guns > 0 then
 		api.equip(f, bestGun(f, 60) or f.held)
+	end
+
+	-- stay with the team
+	local boss = api.leader(f)
+	local apart = if boss and boss.air == "ground" then (boss.root.Position - pos).Magnitude else 0
+	if boss and apart > (if guns == 0 then 120 else 60) then
+		walk(f, boss.root.Position, now)
+		return
 	end
 
 	-- loot until geared, then get inside the next circle, then hunt
@@ -241,11 +263,14 @@ local function think(f, api, now: number, dt: number)
 			-- head towards someone nearby, roughly, the way a player follows gunfire
 			local near, nd = nil, 500
 			for _, t in api.fighters do
-				if t ~= f and t.alive and t.air == "ground" and (t.root.Position - pos).Magnitude < nd then
+				if t.team ~= f.team and t.alive and t.air == "ground" and (t.root.Position - pos).Magnitude < nd then
 					near, nd = t, (t.root.Position - pos).Magnitude
 				end
 			end
 			local around = if near then near.root.Position else api.zone.nc
+			if boss then
+				around = boss.root.Position
+			end
 			target = around + Vector3.new(api.rng:NextNumber(-25, 25), 0, api.rng:NextNumber(-25, 25))
 		end
 		if target ~= f.roam then

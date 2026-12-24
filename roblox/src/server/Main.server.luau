@@ -2,6 +2,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TeleportService = game:GetService("TeleportService")
 
 local Config = require(ReplicatedStorage.Shared.Config)
 local Guns = require(ReplicatedStorage.Shared.Guns)
@@ -19,6 +20,7 @@ local fx = make("RemoteEvent", "Fx", ReplicatedStorage) :: RemoteEvent -- server
 local state = make("Configuration", "MatchState", ReplicatedStorage)
 local fighterFolder = make("Folder", "Fighters", workspace)
 local lootFolder = make("Folder", "Loot", workspace)
+local lineup = make("Folder", "Lineup", workspace) -- players standing in the menu
 
 local rng = Random.new()
 local fighters = {} -- every fighter this match, alive or not
@@ -35,6 +37,17 @@ local function setPhase(p: string, ends: number?)
 	state:SetAttribute("phase", p)
 end
 setPhase("loading")
+
+local function teamsLeft()
+	local seen, n = {}, 0
+	for _, f in fighters do
+		if f.alive and not seen[f.team] then
+			seen[f.team] = true
+			n += 1
+		end
+	end
+	return n
+end
 
 local function aliveList()
 	local t = {}
@@ -56,7 +69,7 @@ end
 local take
 local function dropLoot(item, pos: Vector3, out: Vector3?)
 	local m = Guns.build(item)
-	m:ScaleTo(1.35)
+	m:ScaleTo(1.2)
 	m:PivotTo(CFrame.new(pos) * CFrame.Angles(0, rng:NextNumber(0, 6), if item.kind == "weapon" then math.pi / 2 else 0))
 	for _, p in m:GetDescendants() do
 		if p:IsA("BasePart") then
@@ -92,7 +105,7 @@ local function equip(f, slot: number)
 	if item and hand then
 		local m = Guns.build(item)
 		local body = m.PrimaryPart :: BasePart
-		m:PivotTo(hand.CFrame * CFrame.new(0, -0.35, -0.1) * CFrame.Angles(-math.pi / 2, 0, 0))
+		m:PivotTo(hand.CFrame * CFrame.new(0, -0.15, 0) * CFrame.Angles(-math.pi / 2, 0, 0))
 		local w = Instance.new("WeldConstraint")
 		w.Part0, w.Part1, w.Parent = hand, body, body
 		m.Name = "Held"
@@ -202,10 +215,11 @@ local function newFighter(model: Model, name: string, player: Player?)
 	local f = {
 		model = model, name = name, player = player, hum = hum,
 		root = model:WaitForChild("HumanoidRootPart") :: BasePart, head = model:WaitForChild("Head") :: BasePart,
-		alive = true, air = "ground", shield = 0, kills = 0, slots = table.create(Config.SLOTS, false), held = 1, nextShot = 0,
+		team = 0, alive = true, air = "ground", shield = 0, kills = 0, slots = table.create(Config.SLOTS, false), held = 1, nextShot = 0,
 	}
-	Soldier.dress(model, rng)
 	model.Name = name
+	model:SetAttribute("kills", 0)
+	model:SetAttribute("stance", "stand")
 	model:SetAttribute("shield", 0)
 	model:SetAttribute("alive", true)
 	model.Parent = fighterFolder
@@ -213,6 +227,7 @@ local function newFighter(model: Model, name: string, player: Player?)
 	hold.AnimationId = "rbxassetid://507768375" -- Roblox's own arm-forward tool pose
 	f.hold = (hum:FindFirstChildOfClass("Animator") or Instance.new("Animator", hum)):LoadAnimation(hold)
 	f.hold.Priority = Enum.AnimationPriority.Action
+	f.hip = hum.HipHeight
 	table.insert(fighters, f)
 	byModel[model] = f
 	if player then
@@ -226,7 +241,11 @@ local function eliminate(f, by, how: string)
 		return
 	end
 	f.alive = false
-	f.place = #aliveList() + 1
+	local others = false
+	for _, t in fighters do
+		others = others or (t.alive and t.team == f.team)
+	end
+	f.place = teamsLeft() + (if others then 0 else 1)
 	f.model:SetAttribute("alive", false)
 	f.hum.Health = 0
 	if by and by ~= f then
@@ -244,6 +263,7 @@ local function eliminate(f, by, how: string)
 		end
 	end
 	state:SetAttribute("alive", #aliveList())
+	state:SetAttribute("teams", teamsLeft())
 	Soldier.ragdoll(f.model)
 	fx:FireAllClients("Kill", if by then by.name else how, f.name)
 	if f.player then
@@ -255,7 +275,7 @@ local function eliminate(f, by, how: string)
 end
 
 local function hurt(f, dmg: number, by, how: string, head: boolean?)
-	if not f.alive or phase ~= "play" then
+	if not f.alive or phase ~= "play" or (by and by ~= f and by.team == f.team) then
 		return
 	end
 	local had = f.shield
@@ -468,12 +488,45 @@ local function landed(f)
 end
 
 -- ---------- player requests ----------
+-- A published game runs each match in its own reserved server, so the public servers stay free as lobbies.
+-- In Studio, or if a teleport fails, the match runs right here instead.
+local isMatchServer = game.PrivateServerId ~= "" and game.PrivateServerOwnerId == 0
+local function toLobby(players: { Player })
+	if #players > 0 then
+		local ok, err = pcall(TeleportService.TeleportAsync, TeleportService, game.PlaceId, players)
+		if not ok then
+			warn("Could not return to the lobby:", err)
+		end
+	end
+end
+local function leave(player: Player)
+	local f = byPlayer[player]
+	if f and f.alive then
+		return
+	end
+	if isMatchServer then
+		toLobby({ player })
+	end
+end
+
 act.OnServerEvent:Connect(function(player, kind, a)
 	local f = byPlayer[player]
+	if kind == "Mode" and Config.mode(a) then
+		player:SetAttribute("mode", a)
+		return
+	elseif kind == "Ready" and not f then
+		player:SetAttribute("ready", a == true)
+		return
+	elseif kind == "Leave" then
+		leave(player)
+		return
+	end
 	if not f or not f.alive then
 		return
 	end
-	if kind == "Fire" then
+	if kind == "Stance" and (a == "stand" or a == "crouch" or a == "slide") then
+		f.model:SetAttribute("stance", a)
+	elseif kind == "Fire" then
 		playerFire(f, a)
 	elseif kind == "Jump" then
 		jump(f)
@@ -516,44 +569,46 @@ local function clear()
 	fighterFolder:ClearAllChildren()
 end
 
-local blank = Instance.new("HumanoidDescription")
-local function spawnPlayer(player: Player)
-	if byPlayer[player] then
+-- the menu shows your soldier standing in the street with the other players
+local STAGE = CFrame.new(42, 5.2, 20)
+local function standIn(player: Player)
+	if player:GetAttribute("spawning") then
 		return
 	end
-	local ok, err = pcall(function()
-		player:LoadCharacterWithHumanoidDescriptionAsync(blank)
-	end)
+	player:SetAttribute("spawning", true)
+	local ok, err = pcall(Soldier.spawn, player, rng)
+	player:SetAttribute("spawning", nil)
 	local char = player.Character
-	if not ok or not char or byPlayer[player] or not player.Parent then
-		if not ok then
-			warn("Could not spawn", player.Name, err)
-		end
+	if not ok or not char then
+		warn("Could not spawn", player.Name, err)
 		return
 	end
-	if phase ~= "lobby" then -- loaded too late for this match
-		char:Destroy()
+	if byPlayer[player] or not player.Parent then
 		return
 	end
-	local f = newFighter(char, player.DisplayName, player)
-	char:PivotTo(CFrame.new(rng:NextNumber(-20, 20) + 42, 5, rng:NextNumber(-20, 20)))
-	f.hum.Died:Connect(function() -- fell out of the world or reset the character
-		if phase == "play" then
-			eliminate(f, nil, "The island")
-		elseif phase == "lobby" and byPlayer[player] == f then
-			table.remove(fighters, table.find(fighters, f) or #fighters + 1)
-			byPlayer[player], byModel[char] = nil, nil
-			task.wait(2)
-			spawnPlayer(player)
-		end
-	end)
+	local used = {}
+	for _, c in lineup:GetChildren() do
+		used[c:GetAttribute("slot")] = true
+	end
+	local slot = 0
+	while used[slot] do
+		slot += 1
+	end
+	char:SetAttribute("slot", slot)
+	local root = char:WaitForChild("HumanoidRootPart") :: BasePart
+	root.Anchored = true
+	-- rows of five, filling outwards from the middle
+	local col, row = slot % 5, slot // 5
+	local x = (if col % 2 == 0 then -col / 2 else (col + 1) / 2) * 4.5
+	char:PivotTo(STAGE * CFrame.new(x, 0, row * 5 + math.abs(x) * 0.25))
+	char.Parent = lineup
 end
 
-Players.PlayerAdded:Connect(function(player)
-	if phase == "lobby" then
-		spawnPlayer(player)
-	end
-end)
+local function arrive(player: Player)
+	player:SetAttribute("mode", player:GetAttribute("mode") or "solos")
+	player:SetAttribute("ready", false)
+	standIn(player)
+end
 
 local NAMES = { "Kestrel", "Mateo", "Ines", "Okafor", "Rook", "Yusuf", "Halden", "Priya", "Sable", "Tomas", "Ngozi", "Wren", "Dario", "Amara", "Jonas", "Farid", "Mika", "Corvo", "Leila", "Bram", "Sefa", "Orson", "Zuri", "Nils", "Tariq", "Vega", "Anouk", "Kofi", "Remy", "Hana" }
 
@@ -606,34 +661,113 @@ end
 local api = {
 	fighters = fighters, loots = loots, zone = zone, flight = flight, rng = rng, loot = lootFolder,
 	phase = function() return phase end,
+	-- who this bot sticks with: a human teammate first, else the first bot of the team still up
+	leader = function(f)
+		local best
+		for _, t in fighters do
+			if t.alive and t.team == f.team then
+				if t.player then
+					return t
+				end
+				best = best or t
+			end
+		end
+		return if best ~= f then best else nil
+	end,
+	stance = function(f, s: string)
+		if f.model:GetAttribute("stance") ~= s then
+			f.model:SetAttribute("stance", s)
+			f.hum.HipHeight = f.hip - (if s == "crouch" then Config.CROUCH.drop else 0)
+		end
+	end,
 	take = take, equip = equip, fire = botFire, reload = reload, useHeal = useHeal, heldWeapon = heldWeapon,
 	jump = jump, glide = glide, landed = landed, anchor = setAnchored,
 }
 
-local function playMatch()
-	while #Players:GetPlayers() == 0 do
-		task.wait(1)
+-- friends who queued together land on the same team; bots fill what is left
+local function makeTeams(players: { Player }, size: number)
+	local left, teams = table.clone(players), {}
+	while #left > 0 do
+		local first = table.remove(left, 1) :: Player
+		local team = { first }
+		for pass = 1, 2 do
+			for i = #left, 1, -1 do
+				if #team < size then
+					local ok, friends = pcall(first.IsFriendsWithAsync, first, left[i].UserId)
+					if pass == 2 or (ok and friends) then
+						table.insert(team, table.remove(left, i) :: Player)
+					end
+				end
+			end
+		end
+		table.insert(teams, team)
 	end
-	-- lobby: walk around town while the countdown runs
+	return teams
+end
+
+local function playMatch(mode, players: { Player })
 	clear()
 	zone.c, zone.r, zone.nc, zone.nr = Vector3.zero, Config.START_RADIUS, Vector3.zero, Config.START_RADIUS
 	state:SetAttribute("center", zone.c)
 	state:SetAttribute("radius", zone.r)
 	state:SetAttribute("next", zone.c)
 	state:SetAttribute("nextRadius", zone.r)
-	state:SetAttribute("winner", "")
-	state:SetAttribute("clock", rng:NextNumber(7.2, 18.2)) -- random time of day, morning to sunset
-	setPhase("lobby", workspace:GetServerTimeNow() + Config.LOBBY_TIME)
-	for _, p in Players:GetPlayers() do
-		task.spawn(spawnPlayer, p)
-	end
+	state:SetAttribute("closeAt", 0)
+	state:SetAttribute("winner", 0)
+	state:SetAttribute("mode", mode.id)
+	state:SetAttribute("clock", rng:NextNumber(7.4, 17.7)) -- random time of day, morning to sunset
+	setPhase("boarding")
 	fillLoot()
-	task.wait(math.max(1, state:GetAttribute("ends") :: number - workspace:GetServerTimeNow()))
-	if #fighters == 0 then
-		return
-	end
 
-	-- everyone boards the plane
+	local team = 0
+	local function add(model: Model, name: string, player: Player?)
+		local f = newFighter(model, name, player)
+		f.team, f.air = team, "plane"
+		model:SetAttribute("team", team)
+		model:SetAttribute("air", "plane")
+		setAnchored(f, true)
+		model:PivotTo(CFrame.new(#fighters * 8, 900, 0))
+		return f
+	end
+	local bots = 0
+	local function addBot()
+		bots += 1
+		local f = add(Soldier.bot(rng), NAMES[(bots - 1) % #NAMES + 1] .. (if bots > #NAMES then " II" else ""), nil)
+		f.skill = rng:NextNumber(0.15, 0.9)
+		if bots % 5 == 0 then
+			task.wait()
+		end
+	end
+	for _, t in makeTeams(players, mode.size) do
+		team += 1
+		local seats = 0
+		for _, p in t do
+			local char = p.Character
+			if p.Parent and char and char:FindFirstChild("HumanoidRootPart") then
+				p:SetAttribute("ready", false)
+				local f = add(char, p.DisplayName, p)
+				seats += 1
+				f.hum.Died:Connect(function() -- fell out of the world or reset the character
+					if phase == "play" then
+						eliminate(f, nil, "The island")
+					end
+				end)
+			end
+		end
+		while seats > 0 and seats < mode.size do
+			addBot()
+			seats += 1
+		end
+	end
+	while #fighters < mode.fighters do
+		team += 1
+		for _ = 1, mode.size do
+			addBot()
+		end
+	end
+	state:SetAttribute("alive", #aliveList())
+	state:SetAttribute("teams", teamsLeft())
+
 	local a = rng:NextNumber(0, 2 * math.pi)
 	flight.dir = Vector3.new(math.cos(a), 0, math.sin(a))
 	flight.from = flight.dir * -Config.PLANE.length / 2 + Vector3.new(flight.dir.Z, 0, -flight.dir.X) * rng:NextNumber(-250, 250) + Vector3.new(0, Config.PLANE.height, 0)
@@ -641,25 +775,6 @@ local function playMatch()
 	state:SetAttribute("planeFrom", flight.from)
 	state:SetAttribute("planeDir", flight.dir)
 	state:SetAttribute("planeStart", flight.start)
-	local n = 0
-	for i = #fighters + 1, Config.FIGHTERS do
-		local model = Soldier.bot()
-		model:PivotTo(CFrame.new(0, 900, 0))
-		;(model :: any).PrimaryPart.Anchored = true
-		n += 1
-		local f = newFighter(model, NAMES[(n - 1) % #NAMES + 1], nil)
-		f.skill = rng:NextNumber(0.15, 0.9)
-		if i % 6 == 0 then
-			task.wait()
-		end
-	end
-	for i, f in fighters do
-		f.air = "plane"
-		f.model:SetAttribute("air", "plane")
-		setAnchored(f, true)
-		f.model:PivotTo(CFrame.new(i * 8, 900, 0))
-	end
-	state:SetAttribute("alive", #aliveList())
 	mapOnly.FilterDescendantsInstances = { (workspace :: any).Map, workspace.Terrain }
 
 	local id = {}
@@ -685,34 +800,123 @@ local function playMatch()
 	end)
 	task.spawn(runZone, live)
 
-	-- ends with one fighter left, or once every human is out
+	-- ends with one team left, or once every human is out
 	while true do
 		task.wait(0.25)
-		local left, humans = aliveList(), 0
-		for _, f in left do
+		local humans = 0
+		for _, f in aliveList() do
 			if f.player then
 				humans += 1
 			end
 		end
-		if #left <= 1 or humans == 0 then
+		if teamsLeft() <= 1 or humans == 0 then
 			break
 		end
 	end
 	task.wait(1)
 	local left = aliveList()
+	if teamsLeft() == 1 then
+		state:SetAttribute("winner", left[1].team)
+	end
 	setPhase("over", workspace:GetServerTimeNow() + Config.END_TIME)
-	state:SetAttribute("winner", if #left == 1 then left[1].name else "")
 	task.wait(Config.END_TIME)
 	api.match = nil
+	clear()
+end
+
+local function safeMatch(mode, players: { Player })
+	local ok, err = xpcall(playMatch, debug.traceback, mode, players)
+	if not ok then
+		warn("Match stopped:", err)
+		api.match = nil
+		clear()
+	end
+end
+
+local function launch(mode, players: { Player })
+	if not RunService:IsStudio() then
+		local ok, err = pcall(function()
+			local options = Instance.new("TeleportOptions")
+			options.ReservedServerAccessCode = TeleportService:ReserveServerAsync(game.PlaceId)
+			options:SetTeleportData({ mode = mode.id, count = #players })
+			TeleportService:TeleportAsync(game.PlaceId, players, options)
+		end)
+		if ok then
+			return
+		end
+		warn("Playing here, teleport failed:", err)
+	end
+	safeMatch(mode, players)
+	setPhase("menu")
+	for _, p in Players:GetPlayers() do
+		if not (p.Character and p.Character.Parent == lineup) then
+			task.spawn(arrive, p)
+		end
+	end
+end
+
+local function runLobby()
+	setPhase("menu")
+	Players.PlayerAdded:Connect(arrive)
+	for _, p in Players:GetPlayers() do
+		task.spawn(arrive, p)
+	end
+	local ends = {}
+	while true do
+		task.wait(0.25)
+		for _, mode in Config.MODES do
+			local queue = {}
+			for _, p in Players:GetPlayers() do
+				if p:GetAttribute("ready") and p:GetAttribute("mode") == mode.id and p.Character and p.Character.Parent == lineup and #queue < mode.fighters then
+					table.insert(queue, p)
+				end
+			end
+			local now = workspace:GetServerTimeNow()
+			ends[mode.id] = if #queue > 0 then ends[mode.id] or now + Config.QUEUE_TIME else nil
+			state:SetAttribute(mode.id .. "Queue", #queue)
+			state:SetAttribute(mode.id .. "Ends", ends[mode.id] or 0)
+			if #queue > 0 and (now >= ends[mode.id] or #queue == mode.fighters) then
+				ends[mode.id] = nil
+				for _, p in queue do
+					p:SetAttribute("ready", false)
+				end
+				launch(mode, queue)
+			end
+		end
+	end
+end
+
+-- a reserved server plays one match for the players sent to it, then sends them back
+local function runMatchServer()
+	setPhase("boarding")
+	while #Players:GetPlayers() == 0 do
+		task.wait(0.5)
+	end
+	local data = Players:GetPlayers()[1]:GetJoinData().TeleportData :: any
+	local mode = typeof(data) == "table" and Config.mode(data.mode) or Config.MODES[1]
+	local count = if typeof(data) == "table" and typeof(data.count) == "number" then data.count else 1
+	local deadline = os.clock() + 20
+	while #Players:GetPlayers() < count and os.clock() < deadline do
+		task.wait(0.5)
+	end
+	local players = Players:GetPlayers()
+	for _, p in players do
+		standIn(p)
+	end
+	Players.PlayerAdded:Connect(function(p) -- too late for this match
+		toLobby({ p })
+	end)
+	safeMatch(mode, players)
+	while true do
+		toLobby(Players:GetPlayers())
+		task.wait(10)
+	end
 end
 
 Map.build()
 RunService.Heartbeat:Wait()
-while true do
-	local ok, err = xpcall(playMatch, debug.traceback)
-	if not ok then
-		warn("Match stopped:", err)
-		api.match = nil
-		task.wait(3)
-	end
+if isMatchServer then
+	runMatchServer()
+else
+	runLobby()
 end

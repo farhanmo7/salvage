@@ -15,6 +15,7 @@ local gui = Instance.new("ScreenGui")
 gui.Name, gui.ResetOnSpawn, gui.IgnoreGuiInset = "Hud", false, true
 gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 
+Hud.gui = gui
 local function new(class: string, parent: Instance, props): any
 	local i = Instance.new(class) :: any
 	if i:IsA("GuiObject") then
@@ -246,6 +247,38 @@ end
 
 function Hud.fighting(on: boolean)
 	vitals.Visible, bag.Visible, ammo.Visible = on, on, on
+end
+
+function Hud.show(on: boolean)
+	gui.Enabled = on
+end
+
+local kills = new("TextLabel", gui, { Position = UDim2.new(0.5, 182, 0, 16), Size = UDim2.fromOffset(90, 34), BackgroundTransparency = 0.25, FontFace = BOLD, Visible = false })
+round(kills, 6)
+function Hud.kills(n: number?)
+	kills.Visible = n ~= nil
+	kills.Text = (n or 0) .. (if n == 1 then " kill" else " kills")
+end
+
+-- name tags over teammates, visible through walls
+local tags = {}
+function Hud.team(folder: Instance, team: number, me: Model?, on: boolean)
+	for m, t in tags do
+		if not on or m.Parent ~= folder or not m:GetAttribute("alive") or m:GetAttribute("team") ~= team then
+			t:Destroy()
+			tags[m] = nil
+		end
+	end
+	if not on then
+		return
+	end
+	for _, m in folder:GetChildren() do
+		if m ~= me and not tags[m] and m:GetAttribute("team") == team and m:GetAttribute("alive") and m:FindFirstChild("Head") then
+			local b = new("BillboardGui", gui, { Adornee = m:FindFirstChild("Head"), Size = UDim2.fromOffset(120, 34), StudsOffsetWorldSpace = Vector3.new(0, 2.2, 0), AlwaysOnTop = true })
+			new("UIStroke", new("TextLabel", b, { Size = UDim2.fromScale(1, 1), Text = m.Name .. "\n▼", TextSize = 13, FontFace = BOLD, TextColor3 = Color3.fromRGB(150, 210, 130) }), { Color = BROWN, Thickness = 1 })
+			tags[m] = b
+		end
+	end
 end
 
 return Hud

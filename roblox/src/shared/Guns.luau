@@ -38,6 +38,11 @@ local SHAPES = {
 }
 
 function Guns.weapon(id: string, tier: number): Model
+	local assets = script.Parent.Parent:FindFirstChild("Assets")
+	local real = assets and assets:FindFirstChild("Guns") and assets.Guns:FindFirstChild(id)
+	if real then
+		return real:Clone()
+	end
 	local s = SHAPES[id]
 	local m = Instance.new("Model")
 	m.Name = id

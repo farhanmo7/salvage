@@ -1,62 +1,103 @@
--- Fighter bodies: a plain R15 body dressed in military kit, so everyone looks like a soldier.
+-- Fighter bodies: a player keeps their own avatar's head, everything below it is a random camo outfit.
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Soldier = {}
 
+local assets = ReplicatedStorage:FindFirstChild("Assets")
+local gearBox = assets and assets:FindFirstChild("Gear")
 local SKIN = { Color3.fromRGB(241, 206, 178), Color3.fromRGB(222, 178, 142), Color3.fromRGB(190, 140, 102), Color3.fromRGB(146, 100, 70), Color3.fromRGB(104, 70, 50), Color3.fromRGB(70, 48, 38) }
-local CLOTH = { Color3.fromRGB(88, 86, 62), Color3.fromRGB(120, 104, 78), Color3.fromRGB(70, 72, 74), Color3.fromRGB(62, 74, 58), Color3.fromRGB(96, 74, 56), Color3.fromRGB(58, 66, 80), Color3.fromRGB(140, 128, 104) }
-local GEAR = { Color3.fromRGB(48, 46, 40), Color3.fromRGB(74, 64, 48), Color3.fromRGB(38, 40, 42), Color3.fromRGB(66, 70, 52) }
+-- MaterialVariant name, tint, matching gear colour
+local CAMO = {
+	{ "CamoWoodland", Color3.fromRGB(196, 196, 180), Color3.fromRGB(74, 76, 52) },
+	{ "CamoDesert", Color3.fromRGB(214, 204, 184), Color3.fromRGB(128, 108, 78) },
+	{ "CamoUrban", Color3.fromRGB(196, 198, 200), Color3.fromRGB(66, 68, 72) },
+	{ "CamoMulti", Color3.fromRGB(204, 200, 184), Color3.fromRGB(98, 88, 64) },
+	{ "CamoDark", Color3.fromRGB(180, 182, 178), Color3.fromRGB(42, 44, 42) },
+	{ "CamoWinter", Color3.fromRGB(226, 228, 230), Color3.fromRGB(150, 152, 150) },
+}
 
-local function gear(char: Model, to: BasePart, size: Vector3, cf: CFrame, color: Color3, mat: Enum.Material, round: boolean?)
-	local p = Instance.new("Part")
-	p.Name, p.Size, p.Color, p.Material = "Gear", size, color, mat
-	p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = false, false, false, true
-	if round then
-		Instance.new("SpecialMesh", p).MeshType = Enum.MeshType.Sphere
+local function wear(char: Model, name: string, to: string, cf: CFrame, tint: Color3?)
+	local limb, source = char:FindFirstChild(to) :: BasePart?, gearBox and gearBox:FindFirstChild(name) :: Model?
+	if not limb or not source then
+		return
 	end
-	p.CFrame = to.CFrame * cf
-	local w = Instance.new("WeldConstraint")
-	w.Part0, w.Part1, w.Parent = to, p, p
-	p.Parent = char
+	local m = source:Clone()
+	m:PivotTo(limb.CFrame * cf)
+	for _, p in m:GetDescendants() do
+		if p:IsA("BasePart") then
+			p.Anchored, p.CanCollide, p.CanQuery, p.CanTouch, p.Massless = false, false, false, false, true
+			if tint and p:IsA("Part") then
+				p.Color = tint
+			end
+			local w = Instance.new("WeldConstraint")
+			w.Part0, w.Part1, w.Parent = limb, p, p
+		end
+	end
+	m.Name = "Gear"
+	m.Parent = char
 end
 
-function Soldier.dress(char: Model, rng: Random)
-	local colors = char:FindFirstChildOfClass("BodyColors")
-	if colors then
-		colors:Destroy()
-	end
-	local skin, cloth, kit = SKIN[rng:NextInteger(1, #SKIN)], CLOTH[rng:NextInteger(1, #CLOTH)], GEAR[rng:NextInteger(1, #GEAR)]
-	for _, p in char:GetChildren() do
-		if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then
-			local bare = p.Name == "Head" or p.Name:find("Hand") ~= nil
-			p.Color = if bare then skin elseif p.Name:find("Foot") then Color3.fromRGB(44, 36, 30) else cloth
-			p.Material = Enum.Material.SmoothPlastic -- Fabric's texture turns these colours almost black
+local function dress(char: Model, rng: Random, bot: boolean)
+	local camo = CAMO[rng:NextInteger(1, #CAMO)]
+	for _, c in char:GetChildren() do
+		if c:IsA("Shirt") or c:IsA("Pants") or c:IsA("ShirtGraphic") or c:IsA("BodyColors") then
+			c:Destroy()
+		elseif c:IsA("Accessory") then
+			local h = c:FindFirstChild("Handle") :: BasePart?
+			if h then
+				h.CanQuery = false -- big hats and hair must not catch bullets
+			end
+		elseif c:IsA("BasePart") and c.Name ~= "HumanoidRootPart" and c.Name ~= "Head" then
+			local dark = c.Name:find("Hand") or c.Name:find("Foot") -- gloves and boots
+			c.Color = if dark then Color3.fromRGB(38, 34, 30) else camo[2]
+			c.Material = if dark then Enum.Material.Leather else Enum.Material.Fabric
+			c.MaterialVariant = if dark then "" else camo[1]
 		end
 	end
-	local head, torso = char:FindFirstChild("Head") :: BasePart?, char:FindFirstChild("UpperTorso") :: BasePart?
-	if head then
-		gear(char, head, Vector3.new(1.45, 1.05, 1.5), CFrame.new(0, 0.38, 0.04), kit, Enum.Material.SmoothPlastic, true)
+	wear(char, "Vest" .. rng:NextInteger(1, 3), "UpperTorso", CFrame.identity, camo[3])
+	if rng:NextNumber() < 0.6 then
+		wear(char, "Pack" .. rng:NextInteger(1, 2), "UpperTorso", CFrame.new(0, 0, 0.95), camo[3])
 	end
-	if torso then
-		local s = torso.Size
-		gear(char, torso, Vector3.new(s.X * 0.98, s.Y * 0.8, s.Z + 0.4), CFrame.new(0, -0.05, 0), kit, Enum.Material.Fabric)
-		for i = -1, 1 do
-			gear(char, torso, Vector3.new(0.42, 0.55, 0.25), CFrame.new(i * 0.5, -0.4, -s.Z / 2 - 0.3), kit:Lerp(Color3.new(), 0.2), Enum.Material.Fabric)
-		end
-		gear(char, torso, Vector3.new(1.2, 1.2, 0.6), CFrame.new(0, 0.05, s.Z / 2 + 0.45), kit:Lerp(Color3.new(), 0.1), Enum.Material.Fabric)
+	wear(char, "Belt1", "LowerTorso", CFrame.identity, camo[3])
+	for _, side in { "Left", "Right" } do
+		wear(char, "KneePads1", side .. "LowerLeg", CFrame.new(0, 0.35, -0.45), camo[3])
 	end
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if hum then
-		hum.BreakJointsOnDeath, hum.MaxHealth, hum.Health = false, 100, 100
-		hum.DisplayDistanceType, hum.HealthDisplayType = Enum.HumanoidDisplayDistanceType.None, Enum.HumanoidHealthDisplayType.AlwaysOff
+	if bot then
+		local head = char:FindFirstChild("Head") :: BasePart
+		head.Color = SKIN[rng:NextInteger(1, #SKIN)]
+		wear(char, "Helmet" .. rng:NextInteger(1, 2), "Head", CFrame.new(0, 0.3, 0), camo[3])
 	end
+	local hum = char:FindFirstChildOfClass("Humanoid") :: Humanoid
+	hum.BreakJointsOnDeath, hum.MaxHealth, hum.Health = false, 100, 100
+	hum.DisplayDistanceType, hum.HealthDisplayType = Enum.HumanoidDisplayDistanceType.None, Enum.HumanoidHealthDisplayType.AlwaysOff
+end
+
+-- only head, face, hair and hats are taken from the avatar; body shape is the same for everyone so hitboxes are fair
+local function headOnly(player: Player): HumanoidDescription
+	local d = Instance.new("HumanoidDescription")
+	local ok, own = pcall(Players.GetHumanoidDescriptionFromUserIdAsync, Players, math.max(player.UserId, 1))
+	if ok and own then
+		d.Head, d.Face, d.HeadColor = own.Head, own.Face, own.HeadColor
+		d.HairAccessory, d.HatAccessory, d.FaceAccessory = own.HairAccessory, own.HatAccessory, own.FaceAccessory
+	end
+	return d
+end
+
+function Soldier.spawn(player: Player, rng: Random)
+	player:LoadCharacterWithHumanoidDescriptionAsync(headOnly(player))
+	local char = player.Character :: Model
+	char:WaitForChild("UpperTorso", 10)
+	dress(char, rng, false)
 end
 
 local template: Model?
-function Soldier.bot(): Model
+function Soldier.bot(rng: Random): Model
 	if not template then
 		template = Players:CreateHumanoidModelFromDescriptionAsync(Instance.new("HumanoidDescription"), Enum.HumanoidRigType.R15)
 	end
-	return (template :: Model):Clone()
+	local m = (template :: Model):Clone()
+	dress(m, rng, true)
+	return m
 end
 
 -- swaps the joints for loose ones so a body falls naturally
