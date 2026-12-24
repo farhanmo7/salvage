@@ -293,8 +293,11 @@ async function loadProps() {
   }));
 }
 const _q = new THREE.Quaternion(), _s = new V3(), _up = new V3(0, 1, 0);
+const DYN_IDS = new Set(['Barrel_01', 'cardboard_box_01', 'plastic_crate_02', 'old_tyre', 'metal_trash_can', 'wooden_crate_02']);
+const dynProps = []; // street clutter that Jolt simulates: { id, i (instance index), x, y, z, rot, sc, body }
 function prop(id, x, z, y = 0, rot = 0, sc = 1, collide = true) { // returns false when the model isn't available, so callers can fall back
   const P = PROPS[id]; if (!P) return false;
+  if (collide && DYN_IDS.has(id)) { dynProps.push({ id, i: (propInst[id] || []).length, x, y, z, rot, sc }); collide = false; } // physics props push around instead of blocking
   (propInst[id] ||= []).push(new THREE.Matrix4().compose(new V3(x, y, z), _q.setFromAxisAngle(_up, rot), _s.setScalar(sc)));
   if (collide) { const sw = Math.abs(Math.sin(rot)) > 0.7, hx = (sw ? P.size.z : P.size.x) * sc / 2, hz = (sw ? P.size.x : P.size.z) * sc / 2; boxes.push(new THREE.Box3(new V3(x - hx, y, z - hz), new V3(x + hx, y + P.size.y * sc, z + hz))); }
   return true;
@@ -302,7 +305,8 @@ function prop(id, x, z, y = 0, rot = 0, sc = 1, collide = true) { // returns fal
 function flushProps(parent = statics) {
   for (const id in propInst) {
     const list = propInst[id];
-    for (const { geo, mat } of PROPS[id].parts) { const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; im.userData.shared = true; parent.add(im); }
+    PROPS[id].meshes = [];
+    for (const { geo, mat } of PROPS[id].parts) { const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((m, i) => im.setMatrixAt(i, m)); im.castShadow = true; im.receiveShadow = true; im.userData.shared = true; if (DYN_IDS.has(id)) im.frustumCulled = false; parent.add(im); PROPS[id].meshes.push(im); }
     delete propInst[id];
   }
 }
@@ -1191,7 +1195,7 @@ async function build(q) {
   await buildMaterials(q, t => load.textContent = t);
   load.textContent = 'Building Ashford…'; await nextFrame();
   for (const m of [...statics.children]) { if (!m.userData.shared) m.geometry.dispose(); statics.remove(m); }
-  boxes.length = 0; lampSpots.length = 0; ladders.length = 0; navNodes.length = 0; spawnPts.loot = []; spawnPts.walkers = []; spawnPts.drones = [];
+  boxes.length = 0; dynProps.length = 0; lampSpots.length = 0; ladders.length = 0; navNodes.length = 0; spawnPts.loot = []; spawnPts.walkers = []; spawnPts.drones = [];
   const rand = rng(1234);
   addPlane(0, 0, 1200, 1200, M.terrain, 0, 16);
   makeWallMats(); buildTown(rand); buildYard(LOCATIONS[1].x, LOCATIONS[1].z); buildOutposts(rand);
@@ -1208,6 +1212,7 @@ async function build(q) {
   drawMapBg();
   built = qName; levelBoxes = boxes.length;
   load.classList.add('hide'); $('play').disabled = false;
+  navQ = null; setTimeout(() => buildNav().then(buildPhysics), 300);
 }
 
 async function startRaid(nm) { // nm: the server's start message for an online match
@@ -1488,6 +1493,8 @@ function fire(w, slot) {
       if (e.dead || e.hide || (e.kind === 'bot' && e.team === ME.team)) continue;
       for (const [c, r, h] of e.hitSpheres()) { sph.set(c, r); if (ray.intersectSphere(sph, tmpV)) { const dd = tmpV.distanceTo(ray.origin); if (dd < best) { best = dd; hitE = e; head = h; } } }
     }
+    const ph = physHit(ray.origin, d, best);
+    if (ph) { best = ph.t; hitE = null; physPush(ph.d, d, ray.at(best, new V3()), def.dmg * 0.9); }
     const hit = ray.at(best, new V3());
     if (k < 3) { muzzle.getWorldPosition(tmpV2); tracer(tmpV2, hit); if (net.on && k === 0) net.send({ t: 'fx', a: xyz(tmpV2), b: xyz(hit) }); }
     if (hitE) {
@@ -2052,6 +2059,7 @@ function frame(t) {
     if (net.on && active() && (net.sendT -= dt) <= 0) netState();
     if (net.on && net.host === net.id && (net.botT = (net.botT || 0) - dt) <= 0) { net.botT = 0.1; botsPacket(); }
     updateDmgNums(dt);
+    updatePhysics(dt);
   }
   updateSparks(dt); updateBirds(dt);
   if (su.time) su.time.value = clock;
@@ -2115,7 +2123,10 @@ function updateBot(e, dt) {
   else if ((e.dm = downMate(e)) && e.dm.pos.distanceTo(e.pos) < 60) { // go pick up a knocked teammate
     if (e.dm.pos.distanceTo(e.pos) > 1.6) { goal = e.dm.pos; e.reviving = false; } else { e.reviving = true; e.yaw = Math.atan2(e.dm.pos.x - e.pos.x, e.dm.pos.z - e.pos.z); if ((e.reviveT = (e.reviveT || 0) + dt) >= 5) { revive(e.dm); e.reviveT = 0; e.reviving = false; } }
   }
-  else goal = e.via && e.pos.distanceTo(e.via) > 1.5 ? e.via : e.goal;
+  else if (e.path && e.goal) { // follow the navmesh path corner by corner
+    while (e.pathI < e.path.length - 1 && Math.hypot(e.path[e.pathI].x - e.pos.x, e.path[e.pathI].z - e.pos.z) < 0.8) e.pathI++;
+    goal = e.path[e.pathI];
+  } else goal = e.via && e.pos.distanceTo(e.via) > 1.5 ? e.via : e.goal;
   if (!f) speed = e.goalLoot || e.team === ME.team ? 5.6 : 4.4; // run between spots
   let moving = 0;
   if (goal) {
@@ -2205,7 +2216,83 @@ function botThink(e) {
   }
   botRoute(e);
 }
-function botRoute(e) { // a wall in the way: go via the street corner that is visible and closest to the goal
+// ---------- physics (Jolt via JoltPhysics.js): street clutter you can shoot and shove ----------
+let J = null, jolt = null, bodyI = null, playerBody = null;
+async function buildPhysics() {
+  try {
+    if (!J) J = await (await import('jolt-physics/wasm')).default();
+    if (jolt) { J.destroy(jolt); jolt = null; }
+    const st = new J.JoltSettings(), NONMOVING = 0, MOVING = 1;
+    const of = new J.ObjectLayerPairFilterTable(2); of.EnableCollision(NONMOVING, MOVING); of.EnableCollision(MOVING, MOVING);
+    const bp = new J.BroadPhaseLayerInterfaceTable(2, 2); bp.MapObjectToBroadPhaseLayer(NONMOVING, new J.BroadPhaseLayer(0)); bp.MapObjectToBroadPhaseLayer(MOVING, new J.BroadPhaseLayer(1));
+    st.mObjectLayerPairFilter = of; st.mBroadPhaseLayerInterface = bp; st.mObjectVsBroadPhaseLayerFilter = new J.ObjectVsBroadPhaseLayerFilterTable(bp, 2, of, 2);
+    jolt = new J.JoltInterface(st); J.destroy(st); bodyI = jolt.GetPhysicsSystem().GetBodyInterface();
+    const add = (shape, x, y, z, q, motion, layer, extra) => { const c = new J.BodyCreationSettings(shape, new J.RVec3(x, y, z), q || new J.Quat(0, 0, 0, 1), motion, layer); if (extra) extra(c); const b = bodyI.CreateBody(c); J.destroy(c); bodyI.AddBody(b.GetID(), motion === J.EMotionType_Static ? J.EActivation_DontActivate : J.EActivation_Activate); return b; };
+    add(new J.BoxShape(new J.Vec3(600, 1, 600), 0.05, null), 0, -1, 0, null, J.EMotionType_Static, NONMOVING);
+    for (const b of boxes.slice(0, levelBoxes)) { const hx = (b.max.x - b.min.x) / 2, hy = (b.max.y - b.min.y) / 2, hz = (b.max.z - b.min.z) / 2; if (hx < 0.06 || hy < 0.06 || hz < 0.06) continue; add(new J.BoxShape(new J.Vec3(hx, hy, hz), 0.05, null), b.min.x + hx, b.min.y + hy, b.min.z + hz, null, J.EMotionType_Static, NONMOVING); }
+    for (const d of dynProps) {
+      const S = PROPS[d.id].size, hx = S.x * d.sc / 2, hy = S.y * d.sc / 2, hz = S.z * d.sc / 2, round = d.id === 'Barrel_01' || d.id === 'metal_trash_can' || d.id === 'old_tyre';
+      const shape = round ? new J.CylinderShape(hy, Math.max(hx, hz), 0.03) : new J.BoxShape(new J.Vec3(hx, hy, hz), 0.03, null);
+      d.hy = hy; d.r = Math.max(hx, hy, hz);
+      d.body = add(shape, d.x, d.y + hy, d.z, new J.Quat(0, Math.sin(d.rot / 2), 0, Math.cos(d.rot / 2)), J.EMotionType_Dynamic, MOVING, c => { c.mOverrideMassProperties = J.EOverrideMassProperties_CalculateInertia; c.mMassPropertiesOverride.mMass = d.id === 'cardboard_box_01' ? 4 : d.id === 'plastic_crate_02' ? 6 : 25; c.mFriction = 0.6; c.mRestitution = 0.15; });
+      bodyI.DeactivateBody(d.body.GetID()); // asleep until something hits it
+    }
+    playerBody = add(new J.CapsuleShape(0.55, 0.38), 0, -50, 0, null, J.EMotionType_Kinematic, MOVING);
+    console.info(`physics ready: ${dynProps.length} props`); window.__physReady = true;
+  } catch (err) { console.warn('Physics unavailable:', err.message); jolt = null; }
+}
+const _m4 = new THREE.Matrix4(), _p3 = new V3(), _q4 = new THREE.Quaternion(), _sc3 = new V3(), _off = new THREE.Matrix4();
+function updatePhysics(dt) {
+  if (!jolt) return;
+  if (state === 'play' && !P.out) bodyI.MoveKinematic(playerBody.GetID(), new J.RVec3(P.pos.x, P.pos.y + 0.93, P.pos.z), new J.Quat(0, 0, 0, 1), Math.max(dt, 1 / 120)); // you shove things as you walk
+  jolt.Step(Math.min(dt, 1 / 30), 1);
+  const touched = new Set();
+  for (const d of dynProps) {
+    if (!bodyI.IsActive(d.body.GetID())) continue;
+    const p = d.body.GetPosition(), q = d.body.GetRotation();
+    _m4.compose(_p3.set(p.GetX(), p.GetY(), p.GetZ()), _q4.set(q.GetX(), q.GetY(), q.GetZ(), q.GetW()), _sc3.setScalar(d.sc)).multiply(_off.makeTranslation(0, -d.hy / d.sc, 0));
+    for (const im of PROPS[d.id].meshes) { im.setMatrixAt(d.i, _m4); touched.add(im); }
+  }
+  for (const im of touched) im.instanceMatrix.needsUpdate = true;
+}
+function physHit(origin, dir, maxD) { // nearest physics prop along a shot
+  if (!jolt) return null; let best = null;
+  for (const d of dynProps) { const p = d.body.GetPosition(); _p3.set(p.GetX() - origin.x, p.GetY() - origin.y, p.GetZ() - origin.z); const t = _p3.dot(dir); if (t < 0 || t > maxD) continue; if (_p3.lengthSq() - t * t < d.r * d.r * 0.7 && (!best || t < best.t)) best = { d, t }; }
+  return best;
+}
+function physPush(d, dir, at, power) { bodyI.AddImpulse(d.body.GetID(), new J.Vec3(dir.x * power, dir.y * power + power * 0.2, dir.z * power), new J.RVec3(at.x, at.y, at.z)); bodyI.ActivateBody(d.body.GetID()); }
+
+// ---------- navmesh (Recast/Detour via recast-navigation-js): real paths through doors, round buildings and up stairs ----------
+let navQ = null;
+async function buildNav() {
+  try {
+    const [{ init, NavMeshQuery }, { generateTiledNavMesh }] = await Promise.all([import('@recast-navigation/core'), import('@recast-navigation/generators')]);
+    await init();
+    const pos = [], idx = [], quad = (a, b, c, d) => { const o = pos.length / 3; pos.push(...a, ...b, ...c, ...d); idx.push(o, o + 2, o + 1, o, o + 3, o + 2); };
+    quad([-600, 0, -600], [600, 0, -600], [600, 0, 600], [-600, 0, 600]);
+    for (const b of boxes.slice(0, levelBoxes)) { // every collider becomes a solid: tops are walkable, sides block
+      const [x0, y0, z0, x1, y1, z1] = [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];
+      quad([x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]); quad([x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]); quad([x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]);
+      quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]); quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]);
+    }
+    const cs = 0.35, t = performance.now();
+    const r = generateTiledNavMesh(new Float32Array(pos), new Uint32Array(idx), { cs, ch: 0.2, tileSize: Math.round(48 / cs), walkableSlopeAngle: 50, walkableHeight: 9, walkableClimb: 2, walkableRadius: 1, maxEdgeLen: 40, maxSimplificationError: 1.3, minRegionArea: 8, mergeRegionArea: 20, maxVertsPerPoly: 6, detailSampleDist: 6, detailSampleMaxError: 1 });
+    if (!r.success) throw new Error(r.error || 'navmesh failed');
+    navQ = new NavMeshQuery(r.navMesh); window.__navReady = true; console.info(`navmesh ready in ${Math.round(performance.now() - t)} ms`);
+  } catch (err) { console.warn('Navmesh unavailable, bots use simple routing:', err.message); }
+}
+const navExt = { x: 2, y: 4, z: 2 };
+function botRoute(e) {
+  if (navQ && e.goal) {
+    if (!e.path || !e.pathGoal || e.pathGoal.distanceToSquared(e.goal) > 4 || (e.pathT -= 0.35) <= 0) {
+      const r = navQ.computePath(e.pos, e.goal, { halfExtents: navExt });
+      if (r.success && r.path.length > 1) { e.path = r.path.map(p => new V3(p.x, p.y, p.z)); e.pathI = 1; e.pathGoal = e.goal.clone(); e.pathT = 3; e.via = null; return; }
+      e.path = null;
+    } else return;
+  }
+  botRouteSimple(e);
+}
+function botRouteSimple(e) { // a wall in the way: go via the street corner that is visible and closest to the goal
   e.via = null; if (!e.goal || e.pos.distanceTo(e.goal) < 4) return;
   const a = bA.set(e.pos.x, e.pos.y + 1, e.pos.z), b = bB.set(e.goal.x, e.goal.y + 1, e.goal.z);
   if (!segBlocked(a, b)) return;
@@ -2597,4 +2684,4 @@ showMenuStats();
 applyCfg();
 renderer.setAnimationLoop(frame);
 build(Q[qName]);
-window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate, hurt, get replay() { return replay; }, get info() { return renderer.info.render; } };
+window.__game = { inv, select, damage, get state() { return state; }, P, enemies, loots, ladders, startRaid, input, endRaid, land, boxes, cfg, net, onNet, flight, step(n) { for (let i = 0; i < n; i++) { clock += 0.05; if (carrier.visible) flyCarrier(0.05); updateEnemies(0.05); updateZone(0.05); } }, zone, WEAPONS, rollWeapon, aimUpdate, hurt, get replay() { return replay; }, get info() { return renderer.info.render; }, dynProps, physPush };
