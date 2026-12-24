@@ -507,6 +507,9 @@ end)
 
 -- ---------- match ----------
 local function clear()
+	for _, f in fighters do
+		f.alive = false -- stops bots still dropping when the match ended early
+	end
 	table.clear(fighters)
 	table.clear(byModel)
 	table.clear(byPlayer)
