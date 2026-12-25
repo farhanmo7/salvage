@@ -221,9 +221,9 @@ local function building(x: number, z: number, yaw: number, w: number, d: number,
 	part(m, Vector3.new(w, 1, d), base * CFrame.new(0, top + 0.5, 0), Color3.fromRGB(96, 90, 82), M.Concrete)
 	if pitched then
 		local rise, half = 8, d / 2 + 1.5
-		local roof = Color3.fromRGB(92, 62, 50)
-		skin(part(m, Vector3.new(w + 2, rise, half), base * CFrame.new(0, top + 1 + rise / 2, -half / 2), roof, M.Slate, "WedgePart"), "RoofTile")
-		skin(part(m, Vector3.new(w + 2, rise, half), base * CFrame.new(0, top + 1 + rise / 2, half / 2) * CFrame.Angles(0, math.pi, 0), roof, M.Slate, "WedgePart"), "RoofTile")
+		local roof = Color3.fromRGB(120, 72, 56)
+		skin(part(m, Vector3.new(w + 2, rise, half), base * CFrame.new(0, top + 1 + rise / 2, -half / 2), roof, M.ClayRoofTiles, "WedgePart"), "RoofTile")
+		skin(part(m, Vector3.new(w + 2, rise, half), base * CFrame.new(0, top + 1 + rise / 2, half / 2) * CFrame.Angles(0, math.pi, 0), roof, M.ClayRoofTiles, "WedgePart"), "RoofTile")
 		part(m, Vector3.new(2.4, 7, 2.4), base * CFrame.new(w / 4, top + 7, d / 5), Color3.fromRGB(110, 74, 62), M.Brick)
 	else
 		for _, e in { -1, 1 } do
